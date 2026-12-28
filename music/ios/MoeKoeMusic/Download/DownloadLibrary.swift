@@ -1,0 +1,143 @@
+import Foundation
+import Combine
+
+@MainActor
+final class DownloadLibrary: ObservableObject {
+    @Published private(set) var tracks: [DownloadedTrack] = []
+    @Published var activeHash: String = ""
+    @Published var progress: Double = 0
+    @Published var lastError: String = ""
+
+    private let fileManager = FileManager.default
+
+    var rootURL: URL {
+        let documents = fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        return documents.appendingPathComponent("MoeKoeMusic", isDirectory: true)
+    }
+
+    var songsURL: URL { rootURL.appendingPathComponent("Songs", isDirectory: true) }
+    var lyricsURL: URL { rootURL.appendingPathComponent("Lyrics", isDirectory: true) }
+    var coversURL: URL { rootURL.appendingPathComponent("Covers", isDirectory: true) }
+    var indexURL: URL { rootURL.appendingPathComponent("Library.json") }
+
+    init() {
+        createDirectories()
+        loadIndex()
+    }
+
+    func isDownloaded(_ hash: String) -> Bool {
+        tracks.contains(where: { $0.hash == hash })
+    }
+
+    func localAudioURL(for hash: String) -> URL? {
+        guard let track = tracks.first(where: { $0.hash == hash }) else { return nil }
+        let url = songsURL.appendingPathComponent(track.fileName)
+        return fileManager.fileExists(atPath: url.path) ? url : nil
+    }
+
+    func localLyrics(for hash: String) -> String? {
+        guard let track = tracks.first(where: { $0.hash == hash }), !track.lyricFileName.isEmpty else { return nil }
+        let url = lyricsURL.appendingPathComponent(track.lyricFileName)
+        return try? String(contentsOf: url, encoding: .utf8)
+    }
+
+    func download(song: Song, authenticated: Bool) async {
+        if isDownloaded(song.hash) { return }
+        activeHash = song.hash
+        progress = 0
+        lastError = ""
+        do {
+            let resolved = try await MusicAPI.songURL(hash: song.hash, authenticated: authenticated)
+            let (tempURL, response) = try await URLSession.shared.download(from: resolved.url)
+            progress = 0.85
+            let ext = resolved.ext.isEmpty ? "mp3" : resolved.ext
+            let fileName = sanitized("\(song.artist) - \(song.name).\(song.hash).\(ext)")
+            let destination = songsURL.appendingPathComponent(fileName)
+            if fileManager.fileExists(atPath: destination.path) {
+                try fileManager.removeItem(at: destination)
+            }
+            try fileManager.moveItem(at: tempURL, to: destination)
+            _ = response
+
+            var lyricFile = ""
+            if let lyricText = try? await MusicAPI.lyrics(hash: song.hash) {
+                let lines = LyricsParser.parse(lyricText)
+                let lrc = lines.isEmpty ? lyricText : LyricsParser.lrc(from: lines)
+                lyricFile = sanitized("\(song.artist) - \(song.name).\(song.hash).lrc")
+                try lrc.write(to: lyricsURL.appendingPathComponent(lyricFile), atomically: true, encoding: .utf8)
+            }
+
+            if let coverURL = URL(string: song.coverURL), !song.coverURL.isEmpty,
+               let (data, _) = try? await URLSession.shared.data(from: coverURL) {
+                try? data.write(to: coversURL.appendingPathComponent("\(song.hash).jpg"))
+            }
+
+            let track = DownloadedTrack(
+                hash: song.hash,
+                name: song.name,
+                artist: song.artist,
+                album: song.album,
+                coverURL: song.coverURL,
+                durationMs: song.durationMs,
+                fileName: fileName,
+                lyricFileName: lyricFile,
+                downloadedAt: Date()
+            )
+            tracks.removeAll { $0.hash == song.hash }
+            tracks.insert(track, at: 0)
+            saveIndex()
+            progress = 1
+        } catch {
+            lastError = error.localizedDescription
+        }
+        activeHash = ""
+    }
+
+    func downloadLyrics(for song: Song) async throws -> URL {
+        let lyricText = try await MusicAPI.lyrics(hash: song.hash)
+        let lines = LyricsParser.parse(lyricText)
+        let lrc = lines.isEmpty ? lyricText : LyricsParser.lrc(from: lines)
+        let lyricFile = sanitized("\(song.artist) - \(song.name).\(song.hash).lrc")
+        let url = lyricsURL.appendingPathComponent(lyricFile)
+        try lrc.write(to: url, atomically: true, encoding: .utf8)
+        if let index = tracks.firstIndex(where: { $0.hash == song.hash }) {
+            tracks[index].lyricFileName = lyricFile
+            saveIndex()
+        }
+        return url
+    }
+
+    func delete(hash: String) {
+        guard let track = tracks.first(where: { $0.hash == hash }) else { return }
+        try? fileManager.removeItem(at: songsURL.appendingPathComponent(track.fileName))
+        if !track.lyricFileName.isEmpty {
+            try? fileManager.removeItem(at: lyricsURL.appendingPathComponent(track.lyricFileName))
+        }
+        try? fileManager.removeItem(at: coversURL.appendingPathComponent("\(hash).jpg"))
+        tracks.removeAll { $0.hash == hash }
+        saveIndex()
+    }
+
+    private func createDirectories() {
+        for url in [rootURL, songsURL, lyricsURL, coversURL] {
+            try? fileManager.createDirectory(at: url, withIntermediateDirectories: true)
+        }
+    }
+
+    private func loadIndex() {
+        guard let data = try? Data(contentsOf: indexURL),
+              let decoded = try? JSONDecoder().decode([DownloadedTrack].self, from: data) else { return }
+        tracks = decoded.filter { fileManager.fileExists(atPath: songsURL.appendingPathComponent($0.fileName).path) }
+    }
+
+    private func saveIndex() {
+        if let data = try? JSONEncoder().encode(tracks) {
+            try? data.write(to: indexURL, options: .atomic)
+        }
+    }
+
+    private func sanitized(_ name: String) -> String {
+        let invalid = CharacterSet(charactersIn: "/\\:?%*|\"<>")
+        return name.components(separatedBy: invalid).joined(separator: "_")
+    }
+}

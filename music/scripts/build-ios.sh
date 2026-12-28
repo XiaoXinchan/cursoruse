@@ -6,8 +6,6 @@ IOS="$ROOT/ios"
 DIST="$ROOT/dist"
 SCHEME="MoeKoeMusic"
 
-"$ROOT/scripts/build-web.sh"
-
 cd "$IOS"
 xcodegen generate
 
@@ -50,7 +48,10 @@ cp -R "$DEVICE_APP" "$DIST/Payload/MoeKoeMusic.app"
   rm -rf Payload
 )
 
+cp "$DIST/MoeKoeMusic.ipa" "$ROOT/release/MoeKoeMusic.ipa"
+
 echo "Outputs:"
 echo "  $DIST/MoeKoeMusic-Simulator.app"
 echo "  $DIST/MoeKoeMusic.app"
 echo "  $DIST/MoeKoeMusic.ipa"
+echo "  $ROOT/release/MoeKoeMusic.ipa"
