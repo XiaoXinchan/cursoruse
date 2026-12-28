@@ -1,0 +1,24 @@
+{
+  "name": "MoeKoe 萌音",
+  "short_name": "MoeKoe",
+  "description": "一个高颜值的kugou第三方播放器",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FFF0F5",
+  "theme_color": "#FFF0F5",
+  "lang": "en",
+  "scope": "./",
+  "display_override": [
+    "window-controls-overlay",
+    "standalone",
+    "minimal-ui",
+    "browser"
+  ],
+  "icons": [
+    {
+      "src": "./assets/images/logo.png",
+      "sizes": "256x256",
+      "type": "image/png"
+    }
+  ]
+}
