@@ -2,7 +2,7 @@
 
 原生 SwiftUI 音乐客户端。界面在 iOS 26 及以上使用液态玻璃，iOS 16 到 25 使用系统毛玻璃兜底。接口请求：
 
-`http://www.chanbaihai.cn:18766`
+`http://www.chanbaihai.cn:18766/api`
 
 ## 结构
 

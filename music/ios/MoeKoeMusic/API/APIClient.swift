@@ -18,7 +18,7 @@ enum APIError: LocalizedError {
 
 final class APIClient {
     static let shared = APIClient()
-    static let baseURL = URL(string: "http://www.chanbaihai.cn:18766")!
+    static let baseURL = URL(string: "http://www.chanbaihai.cn:18766/api")!
 
     private let session: URLSession
     weak var sessionStore: SessionStore?

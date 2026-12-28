@@ -36,7 +36,7 @@ struct ProfileView: View {
                     }
                 }
                 Section("服务") {
-                    Text("接口：http://www.chanbaihai.cn:18766")
+                    Text("接口：\(APIClient.baseURL.absoluteString)")
                         .font(.footnote)
                     Text("该地址目前只有 IPv6。需要手机网络本身支持 IPv6。")
                         .font(.footnote)
