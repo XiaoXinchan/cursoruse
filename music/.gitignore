@@ -7,4 +7,6 @@ ios/*.xcodeproj/xcuserdata/
 ios/*.xcodeproj/project.xcworkspace/xcuserdata/
 dist/
 *.ipa
+!release/
+!release/*.ipa
 .DS_Store
