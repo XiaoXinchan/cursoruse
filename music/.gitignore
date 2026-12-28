@@ -1,0 +1,12 @@
+web/node_modules/
+web/dist/
+web/dev-dist/
+ios/build/
+ios/DerivedData/
+ios/*.xcodeproj/xcuserdata/
+ios/*.xcodeproj/project.xcworkspace/xcuserdata/
+dist/
+*.ipa
+!release/
+!release/*.ipa
+.DS_Store

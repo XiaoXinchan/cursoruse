@@ -1,0 +1,39 @@
+name: MoeKoeMusic
+options:
+  bundleIdPrefix: cn.chanbaihai
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    CODE_SIGNING_ALLOWED: NO
+    CODE_SIGNING_REQUIRED: NO
+    CODE_SIGN_IDENTITY: ""
+targets:
+  MoeKoeMusic:
+    type: application
+    platform: iOS
+    sources:
+      - path: MoeKoeMusic
+        excludes:
+          - www/**
+          - Assets.xcassets/**
+          - Info.plist
+          - LaunchScreen.storyboard
+      - path: MoeKoeMusic/Assets.xcassets
+      - path: MoeKoeMusic/www
+        type: folder
+        buildPhase: resources
+      - path: MoeKoeMusic/LaunchScreen.storyboard
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: cn.chanbaihai.MoeKoeMusic
+        PRODUCT_NAME: MoeKoeMusic
+        INFOPLIST_FILE: MoeKoeMusic/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CURRENT_PROJECT_VERSION: 1
+        MARKETING_VERSION: 1.7.2

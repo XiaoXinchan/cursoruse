@@ -1,0 +1,73 @@
+<!-- public/index.html -->
+<!DOCTYPE html>
+<html lang="zh">
+
+<head>
+    <meta charset="UTF-8">
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="icon" href="./favicon.ico">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=0, viewport-fit=cover">
+    <title>MoeKoe 萌音</title>
+    <meta name="theme-color" content="#FFF0F5">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-title" content="MoeKoe">
+    <meta name="format-detection" content="telephone=no">
+    <link rel="apple-touch-icon" href="./assets/images/logo.png">
+    <meta name="description" content="MoeKoe 萌音,一个高颜值的kugou第三方播放器">
+    <meta name="author" content="MoeJue">
+    <meta name="url" content="https://MoeJue.cn/">
+    <meta name="keywords" content="MoeKoe,萌音,kugou,第三方播放器,阿珏酱">
+    <link href="./assets/font-awesome/css/all.min.css" rel="stylesheet">
+    <style>html,body{background-color:#fff0f5;margin:0}html.dark,html.dark body{background-color:#121212}</style>
+    <script>
+        (function () {
+            var backgrounds = {
+                pink: '#FFF0F5',
+                blue: '#E8F4FA',
+                green: '#E5F9F0',
+                orange: '#FFF0F5'
+            };
+            var theme = localStorage.getItem('theme') || '';
+            var settings = {};
+            try { settings = JSON.parse(localStorage.getItem('settings') || '{}') || {}; } catch (e) {}
+            if (!theme) theme = settings.theme || '';
+            var dark = theme === 'dark' || (theme === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+            var page = dark ? '#121212' : (backgrounds[settings.themeColor] || '#FFF0F5');
+            var root = document.documentElement;
+            if (dark) root.classList.add('dark');
+            root.style.backgroundColor = page;
+            root.style.setProperty('--background-color', page);
+            var meta = document.querySelector('meta[name="theme-color"]:not([media])');
+            if (meta) meta.setAttribute('content', page);
+            document.addEventListener('DOMContentLoaded', function () {
+                document.body.style.backgroundColor = page;
+            });
+        })();
+    </script>
+  <script type="module" crossorigin src="./assets/index-CTLq6XuK.js"></script>
+  <link rel="modulepreload" crossorigin href="./assets/ParseError-94lA8leV.js">
+  <link rel="stylesheet" crossorigin href="./assets/index-BpRwUMSI.css">
+<link rel="manifest" href="./manifest.webmanifest"></head>
+
+<body>
+    <div id="app"></div>
+    <script>
+        const getBrowserLocale = () => {
+            const browserLang = navigator.language;
+            if (browserLang.startsWith('zh')) {
+                if (browserLang === 'zh-TW' || browserLang === 'zh-HK') {
+                    return 'zh-TW';
+                }
+                return 'zh-CN';
+            }
+            const lang = browserLang.split('-')[0];
+            return Object.keys(messages).includes(lang) ? lang : 'ja';
+        };
+        const settings = JSON.parse(localStorage.getItem('settings'));
+        document.documentElement.lang = settings?.language || getBrowserLocale();
+    </script>
+</body>
+
+</html>
