@@ -28,18 +28,8 @@ struct ProfileView: View {
                         Label("设置", systemImage: "gearshape")
                     }
                 }
-                Section("播放") {
-                    Text("播放模式：\(app.player.mode.title)")
-                    Text("默认音质：\(app.settings.quality.detail)")
-                    Text("后台播放、锁屏控制和耳机线控已接入系统媒体中心。")
-                        .font(.footnote)
-                        .foregroundColor(.secondary)
-                }
                 Section("下载") {
-                    Text("已保存 \(app.downloads.tracks.count) 首到 App 文档目录")
-                    if !app.downloads.lastError.isEmpty {
-                        Text(app.downloads.lastError).foregroundColor(.red)
-                    }
+                    Text("已保存 \(app.downloads.tracks.count) 首")
                 }
             }
             .navigationTitle("我的")

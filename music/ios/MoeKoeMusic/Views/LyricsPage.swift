@@ -1,11 +1,10 @@
 import SwiftUI
 
-struct LyricsPage: View {
+struct LyricsScrollView: View {
     @EnvironmentObject private var app: AppModel
-    @State private var message = ""
 
     var body: some View {
-        VStack(spacing: 12) {
+        Group {
             if app.player.lyrics.isEmpty {
                 EmptyState(title: app.player.lyricsMessage, subtitle: app.player.currentSong?.name ?? "")
             } else {
@@ -27,52 +26,26 @@ struct LyricsPage: View {
                                         }
                                     }
                                     .frame(maxWidth: .infinity)
+                                    .opacity(isActive(line) ? 1 : 0.55)
                                 }
                                 .id(line.id)
                             }
                         }
-                        .padding(.vertical, 24)
+                        .padding(.vertical, 36)
+                        .padding(.horizontal, 16)
                     }
-                    .onChange(of: activeLineID) { newValue in
-                        if let newValue {
-                            withAnimation { proxy.scrollTo(newValue, anchor: .center) }
-                        }
+                    .onAppear {
+                        scrollToActive(proxy)
                     }
-                }
-            }
-
-            HStack(spacing: 12) {
-                QualityMenu(compact: true)
-                DownloadSongButton(song: app.player.currentSong, compact: true)
-                Button(app.settings.lyricsTranslation ? "隐藏翻译" : "显示翻译") {
-                    app.settings.lyricsTranslation.toggle()
-                }
-                Button("下载歌词") {
-                    guard let song = app.player.currentSong else { return }
-                    Task {
-                        do {
-                            _ = try await app.downloads.downloadLyrics(for: song)
-                            message = "歌词已保存到文件"
-                        } catch {
-                            message = error.localizedDescription
-                        }
+                    .onChange(of: activeLineID) { _ in
+                        scrollToActive(proxy)
+                    }
+                    .onChange(of: app.player.currentSong?.hash) { _ in
+                        scrollToActive(proxy)
                     }
                 }
             }
-            .font(.subheadline.weight(.semibold))
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .moeGlass(in: Capsule())
-
-            if !message.isEmpty {
-                Text(message).font(.caption).foregroundColor(.secondary)
-            }
-            if !app.downloads.lastError.isEmpty {
-                Text(app.downloads.lastError).font(.caption).foregroundColor(.red)
-            }
-            ProgressBlock()
         }
-        .padding(.bottom, 12)
     }
 
     private var activeLineID: Int? {
@@ -82,6 +55,11 @@ struct LyricsPage: View {
 
     private func isActive(_ line: LyricLine) -> Bool {
         line.id == activeLineID
+    }
+
+    private func scrollToActive(_ proxy: ScrollViewProxy) {
+        guard let activeLineID else { return }
+        withAnimation { proxy.scrollTo(activeLineID, anchor: .center) }
     }
 }
 

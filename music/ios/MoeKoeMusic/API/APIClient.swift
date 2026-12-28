@@ -235,6 +235,57 @@ enum MusicAPI {
         return keywords
     }
 
+    static func coverImages(hash: String) async -> [String] {
+        guard let json = try? await APIClient.shared.get("/images", query: ["hash": hash]) else { return [] }
+        var images: [String] = []
+        var seen = Set<String>()
+        let groups = JSONValue.array(json["data"])
+        for group in groups {
+            let dict = JSONValue.dictionary(group)
+            for author in JSONValue.array(dict["author"]) {
+                appendCoverURLs(JSONValue.dictionary(author)["imgs"], into: &images, seen: &seen)
+            }
+            for album in JSONValue.array(dict["album"]) {
+                appendCoverURLs(JSONValue.dictionary(album)["imgs"], into: &images, seen: &seen)
+            }
+        }
+        return images
+    }
+
+    private static func appendCoverURLs(_ raw: Any?, into images: inout [String], seen: inout Set<String>) {
+        if let array = raw as? [Any] {
+            for item in array { appendCoverURLs(item, into: &images, seen: &seen) }
+            return
+        }
+        if let text = raw as? String {
+            let url = normalizeCoverImageURL(text)
+            if !url.isEmpty, !seen.contains(url) {
+                seen.insert(url)
+                images.append(url)
+            }
+            return
+        }
+        let dict = JSONValue.dictionary(raw)
+        guard !dict.isEmpty else { return }
+        let candidate = JSONValue.firstString(dict, keys: ["sizable_portrait", "sizable_cover", "url", "img", "cover", "portrait"])
+        let url = normalizeCoverImageURL(candidate)
+        if !url.isEmpty {
+            if !seen.contains(url) {
+                seen.insert(url)
+                images.append(url)
+            }
+            return
+        }
+        for value in dict.values {
+            appendCoverURLs(value, into: &images, seen: &seen)
+        }
+    }
+
+    private static func normalizeCoverImageURL(_ raw: String) -> String {
+        guard raw.hasPrefix("http://") || raw.hasPrefix("https://") else { return "" }
+        return raw.replacingOccurrences(of: "{size}", with: "1080")
+    }
+
     static func lyrics(hash: String) async throws -> String {
         let search = try await APIClient.shared.get("/search/lyric", query: ["hash": hash])
         let candidates = JSONValue.array(search["candidates"])

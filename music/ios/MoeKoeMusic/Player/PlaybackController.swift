@@ -21,6 +21,7 @@ final class PlaybackController: ObservableObject {
     @Published var resolvedQuality = ""
     @Published var isSwitchingQuality = false
     @Published var playingLocalFile = false
+    @Published var coverCarouselImages: [String] = []
 
     private let player = AVPlayer()
     private var timeObserver: Any?
@@ -147,6 +148,7 @@ final class PlaybackController: ObservableObject {
             currentIndex = 0
             lyrics = []
             resetQualityState()
+            coverCarouselImages = []
             publishNowPlaying()
             return
         }
@@ -175,6 +177,7 @@ final class PlaybackController: ObservableObject {
         currentTime = 0
         duration = 0
         resetQualityState()
+        coverCarouselImages = []
         publishNowPlaying()
     }
 
@@ -235,6 +238,8 @@ final class PlaybackController: ObservableObject {
             qualityOptions = []
             resolvedQuality = ""
             playingLocalFile = false
+            coverCarouselImages = song.coverURL.isEmpty ? [] : [song.coverURL]
+            Task { await loadCoverCarousel(for: song, generation: generation) }
         } else {
             isSwitchingQuality = true
         }
@@ -295,6 +300,16 @@ final class PlaybackController: ObservableObject {
         resolvedQuality = ""
         playingLocalFile = false
         isSwitchingQuality = false
+    }
+
+    private func loadCoverCarousel(for song: Song, generation: Int) async {
+        let images = await MusicAPI.coverImages(hash: song.hash)
+        guard generation == loadGeneration, currentSong?.hash == song.hash else { return }
+        if images.isEmpty {
+            coverCarouselImages = song.coverURL.isEmpty ? [] : [song.coverURL]
+        } else {
+            coverCarouselImages = images
+        }
     }
 
     private func loadLyrics(for song: Song) async {

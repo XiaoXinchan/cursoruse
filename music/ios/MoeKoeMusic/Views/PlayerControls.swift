@@ -65,7 +65,6 @@ struct QualityMenu: View {
 struct DownloadSongButton: View {
     @EnvironmentObject private var app: AppModel
     var song: Song?
-    var compact = false
 
     var body: some View {
         Button {
@@ -74,16 +73,10 @@ struct DownloadSongButton: View {
         } label: {
             if app.downloads.activeHash == song?.hash, song != nil {
                 ProgressView()
-                    .frame(width: compact ? 22 : 28, height: compact ? 22 : 28)
-            } else if compact {
+                    .frame(width: 22, height: 22)
+            } else {
                 Image(systemName: downloaded ? "arrow.down.circle.fill" : "arrow.down.circle")
                     .font(.title3)
-            } else {
-                Label(downloaded ? "已下载" : "下载", systemImage: downloaded ? "arrow.down.circle.fill" : "arrow.down.circle")
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .moeGlass(in: Capsule())
             }
         }
         .buttonStyle(.plain)

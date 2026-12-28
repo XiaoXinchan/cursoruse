@@ -23,7 +23,9 @@ struct RootView: View {
         .tint(app.settings.themeColor.color)
         .accentColor(app.settings.themeColor.color)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            MiniPlayerBar()
+            if selectedTab == 0 {
+                MiniPlayerBar()
+            }
         }
         .preferredColorScheme(app.settings.appearance.colorScheme)
         .fullScreenCover(isPresented: Binding(

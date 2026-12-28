@@ -3,32 +3,63 @@ import SwiftUI
 struct FullPlayerView: View {
     @EnvironmentObject private var app: AppModel
     @Environment(\.dismiss) private var dismiss
-    @State private var page = 0
     @State private var showQueue = false
+    @State private var lyricMessage = ""
 
     var body: some View {
         NavigationView {
             ZStack {
+                CoverCarouselBackground(images: carouselImages)
                 LinearGradient(
-                    colors: [app.settings.themeColor.color.opacity(0.28), Color(uiColor: .systemBackground)],
+                    colors: [
+                        Color.black.opacity(0.18),
+                        Color(uiColor: .systemBackground).opacity(0.72),
+                        Color(uiColor: .systemBackground).opacity(0.92)
+                    ],
                     startPoint: .top,
                     endPoint: .bottom
                 )
                 .ignoresSafeArea()
-                VStack(spacing: 16) {
-                    Picker("", selection: $page) {
-                        Text("播放").tag(0)
-                        Text("歌词").tag(1)
-                    }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal)
 
-                    if page == 0 {
-                        playerPage
-                    } else {
-                        LyricsPage()
+                VStack(spacing: 12) {
+                    HStack(spacing: 12) {
+                        CoverImage(urlString: app.player.currentSong?.coverURL ?? "", cornerRadius: 16)
+                            .frame(width: 72, height: 72)
+                            .shadow(radius: 8)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(app.player.currentSong?.name ?? "未在播放")
+                                .font(.headline)
+                                .lineLimit(2)
+                            Text(app.player.currentSong?.artist ?? "")
+                                .font(.subheadline)
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                    }
+                    .padding(.horizontal, 20)
+
+                    LyricsScrollView()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    actionRow
+                    ProgressBlock()
+                    transport
+
+                    if app.player.isSwitchingQuality {
+                        Text("正在切换音质…").font(.footnote).foregroundColor(.secondary)
+                    }
+                    if !app.player.errorMessage.isEmpty {
+                        Text(app.player.errorMessage).font(.footnote).foregroundColor(.red).padding(.horizontal)
+                    }
+                    if !lyricMessage.isEmpty {
+                        Text(lyricMessage).font(.caption).foregroundColor(.secondary)
+                    }
+                    if !app.downloads.lastError.isEmpty {
+                        Text(app.downloads.lastError).font(.footnote).foregroundColor(.red).padding(.horizontal)
                     }
                 }
+                .padding(.bottom, 12)
             }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -53,42 +84,42 @@ struct FullPlayerView: View {
         .tint(app.settings.themeColor.color)
     }
 
-    private var playerPage: some View {
-        VStack(spacing: 18) {
-            Spacer()
-            CoverImage(urlString: app.player.currentSong?.coverURL ?? "", cornerRadius: 24)
-                .frame(width: 260, height: 260)
-                .shadow(radius: 16)
-            VStack(spacing: 6) {
-                Text(app.player.currentSong?.name ?? "未在播放")
-                    .font(.title2.bold())
-                    .multilineTextAlignment(.center)
-                Text(app.player.currentSong?.artist ?? "")
-                    .foregroundColor(.secondary)
-            }
-            .padding(.horizontal)
-
-            actionRow
-            ProgressBlock()
-            transport
-            if app.player.isSwitchingQuality {
-                Text("正在切换音质…").font(.footnote).foregroundColor(.secondary)
-            }
-            if !app.player.errorMessage.isEmpty {
-                Text(app.player.errorMessage).font(.footnote).foregroundColor(.red).padding(.horizontal)
-            }
-            if !app.downloads.lastError.isEmpty {
-                Text(app.downloads.lastError).font(.footnote).foregroundColor(.red).padding(.horizontal)
-            }
-            Spacer()
+    private var carouselImages: [String] {
+        if !app.player.coverCarouselImages.isEmpty {
+            return app.player.coverCarouselImages
         }
+        let cover = app.player.currentSong?.coverURL ?? ""
+        return cover.isEmpty ? [] : [cover]
     }
 
     private var actionRow: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 18) {
             QualityMenu()
             DownloadSongButton(song: app.player.currentSong)
+            Button {
+                app.settings.lyricsTranslation.toggle()
+            } label: {
+                Image(systemName: app.settings.lyricsTranslation ? "captions.bubble.fill" : "captions.bubble")
+                    .font(.title3)
+            }
+            .accessibilityLabel(app.settings.lyricsTranslation ? "隐藏翻译" : "显示翻译")
+            Button {
+                guard let song = app.player.currentSong else { return }
+                Task {
+                    do {
+                        _ = try await app.downloads.downloadLyrics(for: song)
+                        lyricMessage = "歌词已保存到文件"
+                    } catch {
+                        lyricMessage = error.localizedDescription
+                    }
+                }
+            } label: {
+                Image(systemName: "text.badge.arrow.down")
+                    .font(.title3)
+            }
+            .accessibilityLabel("下载歌词")
         }
+        .foregroundColor(.primary)
     }
 
     private var transport: some View {
@@ -111,6 +142,40 @@ struct FullPlayerView: View {
             }
         }
         .foregroundColor(.primary)
+    }
+}
+
+struct CoverCarouselBackground: View {
+    let images: [String]
+    @State private var index = 0
+    private let timer = Timer.publish(every: 4, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack {
+                Color(uiColor: .systemBackground)
+                if images.isEmpty {
+                    Color.accentColor.opacity(0.18)
+                } else {
+                    ForEach(Array(images.enumerated()), id: \.offset) { offset, url in
+                        CoverImage(urlString: url, cornerRadius: 0)
+                            .frame(width: proxy.size.width, height: proxy.size.height)
+                            .clipped()
+                            .opacity(offset == index ? 1 : 0)
+                    }
+                }
+            }
+        }
+        .ignoresSafeArea()
+        .onReceive(timer) { _ in
+            guard images.count > 1 else { return }
+            withAnimation(.easeInOut(duration: 0.6)) {
+                index = (index + 1) % images.count
+            }
+        }
+        .onChange(of: images) { _ in
+            index = 0
+        }
     }
 }
 
