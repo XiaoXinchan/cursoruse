@@ -24,9 +24,6 @@ targets:
           - Info.plist
           - LaunchScreen.storyboard
       - path: MoeKoeMusic/Assets.xcassets
-      - path: MoeKoeMusic/www
-        type: folder
-        buildPhase: resources
       - path: MoeKoeMusic/LaunchScreen.storyboard
     settings:
       base:
@@ -35,5 +32,5 @@ targets:
         INFOPLIST_FILE: MoeKoeMusic/Info.plist
         GENERATE_INFOPLIST_FILE: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        CURRENT_PROJECT_VERSION: 1
-        MARKETING_VERSION: 1.7.2
+        CURRENT_PROJECT_VERSION: 2
+        MARKETING_VERSION: 2.0.0

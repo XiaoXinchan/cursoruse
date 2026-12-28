@@ -10,7 +10,7 @@ if [[ ! -d node_modules ]]; then
   pnpm install --frozen-lockfile
 fi
 
-export VITE_APP_API_URL="${VITE_APP_API_URL:-http://www.chanbaihai.cn:18766}"
+export VITE_APP_API_URL="${VITE_APP_API_URL:-http://www.chanbaihai.cn:18766/api}"
 pnpm run build
 
 rm -rf "$IOS_WWW"

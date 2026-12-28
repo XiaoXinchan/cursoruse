@@ -1,0 +1,157 @@
+import Foundation
+
+enum APIError: LocalizedError {
+    case invalidURL
+    case badResponse
+    case server(String)
+    case unreachable
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidURL: return "接口地址无效"
+        case .badResponse: return "服务器返回无法解析"
+        case .server(let message): return message
+        case .unreachable: return "无法连接音乐服务，请确认当前网络可访问 IPv6 后端"
+        }
+    }
+}
+
+final class APIClient {
+    static let shared = APIClient()
+    static let baseURL = URL(string: "http://www.chanbaihai.cn:18766/api")!
+
+    private let session: URLSession
+    weak var sessionStore: SessionStore?
+
+    private init() {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 20
+        config.waitsForConnectivity = false
+        session = URLSession(configuration: config)
+    }
+
+    func get(_ path: String, query: [String: String] = [:]) async throws -> [String: Any] {
+        var cleaned = path
+        if !cleaned.hasPrefix("/") { cleaned = "/" + cleaned }
+        guard var components = URLComponents(string: Self.baseURL.absoluteString + cleaned) else {
+            throw APIError.invalidURL
+        }
+        if !query.isEmpty {
+            components.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
+        }
+        guard let url = components.url else { throw APIError.invalidURL }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let header = await MainActor.run(body: { sessionStore?.authorizationHeader() }) {
+            request.setValue(header, forHTTPHeaderField: "Authorization")
+        }
+
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse else { throw APIError.badResponse }
+            let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+            if !(200...299).contains(http.statusCode) {
+                let message = JSONValue.string(json["error"]).isEmpty ? JSONValue.string(json["data"]) : JSONValue.string(json["error"])
+                throw APIError.server(message.isEmpty ? "请求失败（\(http.statusCode)）" : message)
+            }
+            return json
+        } catch let error as APIError {
+            throw error
+        } catch {
+            throw APIError.unreachable
+        }
+    }
+
+    func registerDeviceIfNeeded() async {
+        let hasDevice = await MainActor.run { sessionStore?.device != nil }
+        if hasDevice { return }
+        do {
+            let json = try await get("/register/dev")
+            let data = JSONValue.dictionary(json["data"]).isEmpty ? json : JSONValue.dictionary(json["data"])
+            let device = DeviceProfile(
+                dfid: JSONValue.firstString(data, keys: ["dfid"]),
+                mid: JSONValue.firstString(data, keys: ["mid"]),
+                guid: JSONValue.firstString(data, keys: ["guid"]),
+                serverDev: JSONValue.firstString(data, keys: ["serverDev", "dev"]),
+                mac: JSONValue.firstString(data, keys: ["mac"])
+            )
+            await MainActor.run { sessionStore?.saveDevice(device) }
+        } catch {
+            await MainActor.run { sessionStore?.statusMessage = error.localizedDescription }
+        }
+    }
+}
+
+enum MusicAPI {
+    static func songs(from json: [String: Any], keys: [String] = ["song_list", "songs", "info", "lists", "list"]) -> [Song] {
+        let data = json["data"]
+        if let array = data as? [Any] {
+            return array.compactMap(Song.parse)
+        }
+        let dict = JSONValue.dictionary(data)
+        for key in keys {
+            let array = JSONValue.array(dict[key])
+            if !array.isEmpty { return array.compactMap(Song.parse) }
+        }
+        return JSONValue.array(json["data"]).compactMap(Song.parse)
+    }
+
+    static func playlists(from json: [String: Any]) -> [PlaylistSummary] {
+        let data = JSONValue.dictionary(json["data"])
+        let keys = ["special_list", "info", "plist", "list"]
+        for key in keys {
+            let array = JSONValue.array(data[key])
+            if !array.isEmpty { return array.compactMap(PlaylistSummary.parse) }
+        }
+        return JSONValue.array(json["data"]).compactMap(PlaylistSummary.parse)
+    }
+
+    static func songURL(hash: String, quality: String = "128", authenticated: Bool) async throws -> (url: URL, ext: String) {
+        var query = ["hash": hash]
+        if authenticated {
+            query["quality"] = quality
+            query["ppage_id"] = "356753938"
+        } else {
+            query["free_part"] = "1"
+        }
+        let json = try await APIClient.shared.get("/song/url", query: query)
+        let urlString: String
+        if let urls = json["url"] as? [String], let first = urls.first, !first.isEmpty {
+            urlString = first
+        } else if let single = json["url"] as? String, !single.isEmpty {
+            urlString = single
+        } else {
+            let data = JSONValue.dictionary(json["data"])
+            if let urls = data["url"] as? [String], let first = urls.first {
+                urlString = first
+            } else {
+                urlString = JSONValue.string(data["url"])
+            }
+        }
+        guard let url = URL(string: urlString), !urlString.isEmpty else {
+            throw APIError.server("这首歌暂时无法播放")
+        }
+        let ext = JSONValue.firstString(json, keys: ["extName", "extname"])
+        return (url, ext.isEmpty ? (url.pathExtension.isEmpty ? "mp3" : url.pathExtension) : ext)
+    }
+
+    static func lyrics(hash: String) async throws -> String {
+        let search = try await APIClient.shared.get("/search/lyric", query: ["hash": hash])
+        let candidates = JSONValue.array(search["candidates"])
+        guard let first = candidates.first else { throw APIError.server("暂无歌词") }
+        let candidate = JSONValue.dictionary(first)
+        let id = JSONValue.string(candidate["id"])
+        let accesskey = JSONValue.string(candidate["accesskey"])
+        let lyric = try await APIClient.shared.get("/lyric", query: [
+            "id": id,
+            "accesskey": accesskey,
+            "fmt": "krc",
+            "decode": "true"
+        ])
+        let content = JSONValue.firstString(lyric, keys: ["decodeContent", "content"])
+        if content.isEmpty { throw APIError.server("暂无歌词") }
+        return content
+    }
+}
