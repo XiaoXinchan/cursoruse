@@ -5,6 +5,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 IOS="$ROOT/ios"
 DIST="$ROOT/dist"
 SCHEME="MoeKoeMusic"
+OUTPUT_NAME="HMMusic"
 
 cd "$IOS"
 xcodegen generate
@@ -22,8 +23,8 @@ xcodebuild \
   build
 
 SIM_APP="$(find "$IOS/build/simulator/Build/Products" -name 'MoeKoeMusic.app' -type d | head -n 1)"
-rm -rf "$DIST/MoeKoeMusic-Simulator.app"
-cp -R "$SIM_APP" "$DIST/MoeKoeMusic-Simulator.app"
+rm -rf "$DIST/$OUTPUT_NAME-Simulator.app"
+cp -R "$SIM_APP" "$DIST/$OUTPUT_NAME-Simulator.app"
 
 echo "Building unsigned iPhone OS app..."
 xcodebuild \
@@ -38,20 +39,21 @@ xcodebuild \
   build
 
 DEVICE_APP="$(find "$IOS/build/iphoneos/Build/Products" -name 'MoeKoeMusic.app' -type d | head -n 1)"
-rm -rf "$DIST/MoeKoeMusic.app" "$DIST/Payload" "$DIST/MoeKoeMusic.ipa"
-cp -R "$DEVICE_APP" "$DIST/MoeKoeMusic.app"
+rm -rf "$DIST/$OUTPUT_NAME.app" "$DIST/Payload" "$DIST/$OUTPUT_NAME.ipa"
+cp -R "$DEVICE_APP" "$DIST/$OUTPUT_NAME.app"
 mkdir -p "$DIST/Payload"
-cp -R "$DEVICE_APP" "$DIST/Payload/MoeKoeMusic.app"
+cp -R "$DEVICE_APP" "$DIST/Payload/$OUTPUT_NAME.app"
 (
   cd "$DIST"
-  zip -qry MoeKoeMusic.ipa Payload
+  zip -qry "$OUTPUT_NAME.ipa" Payload
   rm -rf Payload
 )
 
-cp "$DIST/MoeKoeMusic.ipa" "$ROOT/release/MoeKoeMusic.ipa"
+mkdir -p "$ROOT/release"
+cp "$DIST/$OUTPUT_NAME.ipa" "$ROOT/release/$OUTPUT_NAME.ipa"
 
 echo "Outputs:"
-echo "  $DIST/MoeKoeMusic-Simulator.app"
-echo "  $DIST/MoeKoeMusic.app"
-echo "  $DIST/MoeKoeMusic.ipa"
-echo "  $ROOT/release/MoeKoeMusic.ipa"
+echo "  $DIST/$OUTPUT_NAME-Simulator.app"
+echo "  $DIST/$OUTPUT_NAME.app"
+echo "  $DIST/$OUTPUT_NAME.ipa"
+echo "  $ROOT/release/$OUTPUT_NAME.ipa"

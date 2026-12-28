@@ -1,4 +1,4 @@
-# MoeKoe iOS
+# HM&Music
 
 原生 SwiftUI 音乐客户端。界面在 iOS 26 及以上使用液态玻璃，iOS 16 到 25 使用系统毛玻璃兜底。接口请求：
 
@@ -15,7 +15,7 @@
 - 首页、发现、搜索、资料库、登录
 - 原生播放：上一首、下一首、拖动进度、快进快退、播放列表
 - 系统媒体控制：锁屏、控制中心、耳机线控
-- 下载真实音频和歌词到 `Documents/MoeKoeMusic`，可在“文件”App 中查看
+- 下载真实音频和歌词到 `Documents/HM&Music`，可在“文件”App 中查看
 - 同步歌词，歌词页可下载歌曲和歌词
 
 ## 构建
@@ -29,10 +29,10 @@ cd music
 
 产物：
 
-- `dist/MoeKoeMusic-Simulator.app`
-- `dist/MoeKoeMusic.app`
-- `dist/MoeKoeMusic.ipa`
-- `release/MoeKoeMusic.ipa`
+- `dist/HMMusic-Simulator.app`
+- `dist/HMMusic.app`
+- `dist/HMMusic.ipa`
+- `release/HMMusic.ipa`
 
 当前工程默认关闭代码签名。真机安装前请用自己的开发者证书重新签名。
 

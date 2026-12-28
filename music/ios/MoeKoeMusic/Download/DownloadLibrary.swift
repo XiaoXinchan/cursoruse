@@ -12,7 +12,7 @@ final class DownloadLibrary: ObservableObject {
 
     var rootURL: URL {
         let documents = fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        return documents.appendingPathComponent("MoeKoeMusic", isDirectory: true)
+        return documents.appendingPathComponent("HM&Music", isDirectory: true)
     }
 
     var songsURL: URL { rootURL.appendingPathComponent("Songs", isDirectory: true) }
@@ -119,6 +119,10 @@ final class DownloadLibrary: ObservableObject {
     }
 
     private func createDirectories() {
+        let legacyURL = rootURL.deletingLastPathComponent().appendingPathComponent("MoeKoeMusic", isDirectory: true)
+        if fileManager.fileExists(atPath: legacyURL.path), !fileManager.fileExists(atPath: rootURL.path) {
+            try? fileManager.moveItem(at: legacyURL, to: rootURL)
+        }
         for url in [rootURL, songsURL, lyricsURL, coversURL] {
             try? fileManager.createDirectory(at: url, withIntermediateDirectories: true)
         }

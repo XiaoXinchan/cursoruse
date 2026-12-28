@@ -66,7 +66,7 @@ struct DownloadsView: View {
     var body: some View {
         List {
             Section {
-                Text("文件保存在“文件 → 我的 iPhone → MoeKoe → MoeKoeMusic”。")
+                Text("文件保存在“文件 → 我的 iPhone → HM&Music → HM&Music”。")
                     .font(.footnote)
                     .foregroundColor(.secondary)
             }

@@ -359,7 +359,7 @@ final class PlaybackController: ObservableObject {
 
     private func publishNowPlaying() {
         var info: [String: Any] = [
-            MPMediaItemPropertyTitle: currentSong?.name ?? "MoeKoe",
+            MPMediaItemPropertyTitle: currentSong?.name ?? "HM&Music",
             MPMediaItemPropertyArtist: currentSong?.artist ?? "",
             MPMediaItemPropertyAlbumTitle: currentSong?.album ?? "",
             MPMediaItemPropertyPlaybackDuration: duration,
