@@ -6,6 +6,7 @@ struct HomeView: View {
     @State private var playlists: [PlaylistSummary] = []
     @State private var loading = true
     @State private var errorText = ""
+    @State private var pendingReload = false
 
     var body: some View {
         NavigationView {
@@ -69,6 +70,13 @@ struct HomeView: View {
             }
             .task { await load() }
             .refreshable { await load() }
+            .onChange(of: app.contentReloadID) { _ in
+                if loading {
+                    pendingReload = true
+                } else if needsReload {
+                    Task { await load() }
+                }
+            }
         }
         .navigationViewStyle(.stack)
     }
@@ -77,6 +85,10 @@ struct HomeView: View {
         Text(text)
             .font(.title3.bold())
             .padding(.horizontal)
+    }
+
+    private var needsReload: Bool {
+        !errorText.isEmpty || (songs.isEmpty && playlists.isEmpty)
     }
 
     private func load() async {
@@ -93,5 +105,11 @@ struct HomeView: View {
             errorText = error.localizedDescription
         }
         loading = false
+        if pendingReload {
+            pendingReload = false
+            if needsReload {
+                await load()
+            }
+        }
     }
 }

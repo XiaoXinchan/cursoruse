@@ -26,7 +26,8 @@ final class APIClient {
     private init() {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 20
-        config.waitsForConnectivity = false
+        config.timeoutIntervalForResource = 60
+        config.waitsForConnectivity = true
         session = URLSession(configuration: config)
     }
 
@@ -77,7 +78,10 @@ final class APIClient {
                 serverDev: JSONValue.firstString(data, keys: ["serverDev", "dev"]),
                 mac: JSONValue.firstString(data, keys: ["mac"])
             )
-            await MainActor.run { sessionStore?.saveDevice(device) }
+            await MainActor.run {
+                sessionStore?.saveDevice(device)
+                sessionStore?.statusMessage = ""
+            }
         } catch {
             await MainActor.run { sessionStore?.statusMessage = error.localizedDescription }
         }

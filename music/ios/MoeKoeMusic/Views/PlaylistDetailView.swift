@@ -6,6 +6,7 @@ struct PlaylistDetailView: View {
     @State private var songs: [Song] = []
     @State private var errorText = ""
     @State private var loading = true
+    @State private var pendingReload = false
 
     var body: some View {
         List {
@@ -53,10 +54,18 @@ struct PlaylistDetailView: View {
             }
         }
         .task { await load() }
+        .onChange(of: app.contentReloadID) { _ in
+            if loading {
+                pendingReload = true
+            } else if songs.isEmpty || !errorText.isEmpty {
+                Task { await load() }
+            }
+        }
     }
 
     private func load() async {
         loading = true
+        errorText = ""
         do {
             let json = try await APIClient.shared.get("/playlist/track/all", query: [
                 "id": playlist.id,
@@ -68,5 +77,11 @@ struct PlaylistDetailView: View {
             errorText = error.localizedDescription
         }
         loading = false
+        if pendingReload {
+            pendingReload = false
+            if songs.isEmpty || !errorText.isEmpty {
+                await load()
+            }
+        }
     }
 }

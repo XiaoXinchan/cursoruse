@@ -64,6 +64,14 @@ struct SearchView: View {
                 hotKeywords = await MusicAPI.hotKeywords()
             }
         }
+        .onChange(of: app.contentReloadID) { _ in
+            if app.settings.searchRecommend, hotKeywords.isEmpty {
+                Task { hotKeywords = await MusicAPI.hotKeywords() }
+            }
+            if !keyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, songs.isEmpty || !errorText.isEmpty {
+                Task { await search() }
+            }
+        }
         .onChange(of: app.settings.searchRecommend) { enabled in
             if enabled {
                 Task { hotKeywords = await MusicAPI.hotKeywords() }

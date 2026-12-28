@@ -2,6 +2,7 @@ import SwiftUI
 
 struct RootView: View {
     @EnvironmentObject private var app: AppModel
+    @Environment(\.scenePhase) private var scenePhase
     @State private var selectedTab = 0
     @State private var didApplyStartupPage = false
 
@@ -42,6 +43,11 @@ struct RootView: View {
         }
         .task {
             await app.bootstrap()
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active {
+                Task { await app.handleBecameActive() }
+            }
         }
     }
 }

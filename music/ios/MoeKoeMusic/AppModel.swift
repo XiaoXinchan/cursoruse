@@ -7,9 +7,11 @@ final class AppModel: ObservableObject {
     let downloads = DownloadLibrary()
     let player = PlaybackController()
     let settings = SettingsStore()
+    let network = NetworkAccessMonitor()
 
     @Published var bootMessage = "正在准备音乐服务…"
     @Published var banner = ""
+    @Published var contentReloadID = 0
 
     private var cancellables = Set<AnyCancellable>()
 
@@ -20,6 +22,7 @@ final class AppModel: ObservableObject {
         downloads.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
         player.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
         settings.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
+        network.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
         settings.$quality
             .dropFirst()
             .removeDuplicates()
@@ -27,6 +30,9 @@ final class AppModel: ObservableObject {
                 self?.player.applyPreferredQuality(quality.rawValue)
             }
             .store(in: &cancellables)
+        network.start { [weak self] in
+            Task { await self?.handleNetworkReady() }
+        }
     }
 
     func downloadSong(_ song: Song) async {
@@ -36,8 +42,20 @@ final class AppModel: ObservableObject {
     func bootstrap() async {
         await APIClient.shared.registerDeviceIfNeeded()
         bootMessage = ""
-        if !session.statusMessage.isEmpty {
+        if session.device != nil {
+            session.statusMessage = ""
+            banner = ""
+        } else if !session.statusMessage.isEmpty {
             banner = session.statusMessage
         }
+    }
+
+    func handleBecameActive() async {
+        await handleNetworkReady()
+    }
+
+    private func handleNetworkReady() async {
+        await bootstrap()
+        contentReloadID += 1
     }
 }

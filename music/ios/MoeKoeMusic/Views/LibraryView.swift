@@ -41,6 +41,11 @@ struct LibraryView: View {
             .navigationTitle("资料库")
             .task { await load() }
             .refreshable { await load() }
+            .onChange(of: app.contentReloadID) { _ in
+                if playlists.isEmpty || !errorText.isEmpty {
+                    Task { await load() }
+                }
+            }
         }
         .navigationViewStyle(.stack)
     }

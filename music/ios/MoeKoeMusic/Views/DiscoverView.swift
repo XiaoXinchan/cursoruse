@@ -7,6 +7,8 @@ struct DiscoverView: View {
     @State private var ranks: [(id: String, name: String)] = []
     @State private var newSongs: [Song] = []
     @State private var errorText = ""
+    @State private var loading = false
+    @State private var pendingReload = false
 
     var body: some View {
         NavigationView {
@@ -63,11 +65,23 @@ struct DiscoverView: View {
                 }
             }
             .task { await load() }
+            .onChange(of: app.contentReloadID) { _ in
+                if loading {
+                    pendingReload = true
+                } else if needsReload {
+                    Task { await load() }
+                }
+            }
         }
         .navigationViewStyle(.stack)
     }
 
+    private var needsReload: Bool {
+        !errorText.isEmpty || (playlists.isEmpty && ranks.isEmpty && newSongs.isEmpty)
+    }
+
     private func load() async {
+        loading = true
         errorText = ""
         do {
             async let playlistJSON = APIClient.shared.get("/top/playlist", query: ["category_id": "0"])
@@ -85,6 +99,13 @@ struct DiscoverView: View {
             newSongs = MusicAPI.songs(from: try await songJSON)
         } catch {
             errorText = error.localizedDescription
+        }
+        loading = false
+        if pendingReload {
+            pendingReload = false
+            if needsReload {
+                await load()
+            }
         }
     }
 }
@@ -110,17 +131,25 @@ struct RankDetailView: View {
                 EmptyState(title: "加载失败", subtitle: errorText)
             }
         }
-        .task {
-            do {
-                let json = try await APIClient.shared.get("/rank/audio", query: [
-                    "rankid": rankId,
-                    "page": "1",
-                    "pagesize": "50"
-                ])
-                songs = MusicAPI.songs(from: json)
-            } catch {
-                errorText = error.localizedDescription
+        .task { await load() }
+        .onChange(of: app.contentReloadID) { _ in
+            if songs.isEmpty || !errorText.isEmpty {
+                Task { await load() }
             }
+        }
+    }
+
+    private func load() async {
+        do {
+            let json = try await APIClient.shared.get("/rank/audio", query: [
+                "rankid": rankId,
+                "page": "1",
+                "pagesize": "50"
+            ])
+            songs = MusicAPI.songs(from: json)
+            errorText = ""
+        } catch {
+            errorText = error.localizedDescription
         }
     }
 }
