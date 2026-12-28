@@ -4,6 +4,7 @@ struct SearchView: View {
     @EnvironmentObject private var app: AppModel
     @State private var keyword = ""
     @State private var songs: [Song] = []
+    @State private var hotKeywords: [String] = []
     @State private var loading = false
     @State private var errorText = ""
 
@@ -16,12 +17,35 @@ struct SearchView: View {
             }
             .padding()
 
+            if app.settings.searchRecommend, songs.isEmpty, !hotKeywords.isEmpty, keyword.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(hotKeywords, id: \.self) { item in
+                            Button(item) {
+                                keyword = item
+                                Task { await search() }
+                            }
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .moeGlass(in: Capsule())
+                        }
+                    }
+                    .padding(.horizontal)
+                }
+            }
+
             if loading {
                 ProgressView().padding()
             } else if !errorText.isEmpty {
                 EmptyState(title: "搜索失败", subtitle: errorText)
             } else if songs.isEmpty {
-                EmptyState(title: "搜索音乐", subtitle: app.session.isAuthenticated ? "输入关键词开始搜索" : "搜索通常需要先登录酷狗账号")
+                EmptyState(
+                    title: app.settings.searchRecommend ? "推荐搜索" : "搜索音乐",
+                    subtitle: app.session.isAuthenticated
+                        ? (app.settings.searchRecommend ? "输入关键词，或点选热门搜索" : "输入关键词开始搜索")
+                        : "搜索通常需要先登录酷狗账号"
+                )
             } else {
                 List(Array(songs.enumerated()), id: \.element.id) { index, song in
                     Button {
@@ -34,7 +58,19 @@ struct SearchView: View {
             }
         }
         .navigationTitle("搜索")
-        .background(MoeTheme.background.ignoresSafeArea())
+        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+        .task {
+            if app.settings.searchRecommend {
+                hotKeywords = await MusicAPI.hotKeywords()
+            }
+        }
+        .onChange(of: app.settings.searchRecommend) { enabled in
+            if enabled {
+                Task { hotKeywords = await MusicAPI.hotKeywords() }
+            } else {
+                hotKeywords = []
+            }
+        }
     }
 
     private func search() async {

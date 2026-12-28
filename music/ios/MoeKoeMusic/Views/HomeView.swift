@@ -11,6 +11,12 @@ struct HomeView: View {
         NavigationView {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    if app.settings.greetings {
+                        Text(app.settings.greetingText)
+                            .font(.title3.weight(.semibold))
+                            .padding(.horizontal)
+                            .padding(.top, 8)
+                    }
                     if !errorText.isEmpty {
                         Text(errorText)
                             .font(.footnote)
@@ -52,7 +58,7 @@ struct HomeView: View {
                 }
                 .padding(.bottom, 120)
             }
-            .background(MoeTheme.background.ignoresSafeArea())
+            .background(Color(uiColor: .systemBackground).ignoresSafeArea())
             .navigationTitle("首页")
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {

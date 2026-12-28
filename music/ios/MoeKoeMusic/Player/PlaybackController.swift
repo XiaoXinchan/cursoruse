@@ -17,14 +17,21 @@ final class PlaybackController: ObservableObject {
     @Published var lyricsMessage: String = "暂无歌词"
     @Published var showFullPlayer = false
     @Published var isSeeking = false
+    @Published var qualityOptions: [QualityOption] = []
+    @Published var resolvedQuality = ""
+    @Published var isSwitchingQuality = false
+    @Published var playingLocalFile = false
 
     private let player = AVPlayer()
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
+    private var routeObserver: NSObjectProtocol?
     private var artworkTask: URLSessionDataTask?
     private weak var session: SessionStore?
     private weak var downloads: DownloadLibrary?
+    private weak var settings: SettingsStore?
     private var seekBeforeScrub: Float = 1
+    private var loadGeneration = 0
 
     var currentSong: Song? {
         guard queue.indices.contains(currentIndex) else { return nil }
@@ -35,15 +42,17 @@ final class PlaybackController: ObservableObject {
         configureAudioSession()
         configureRemoteCommands()
         observePlayer()
+        observeRouteChanges()
         if let saved = UserDefaults.standard.string(forKey: "moe.native.mode"),
            let mode = PlaybackMode(rawValue: saved) {
             self.mode = mode
         }
     }
 
-    func attach(session: SessionStore, downloads: DownloadLibrary) {
+    func attach(session: SessionStore, downloads: DownloadLibrary, settings: SettingsStore) {
         self.session = session
         self.downloads = downloads
+        self.settings = settings
     }
 
     func play(songs: [Song], startAt index: Int = 0) {
@@ -137,6 +146,7 @@ final class PlaybackController: ObservableObject {
             isPlaying = false
             currentIndex = 0
             lyrics = []
+            resetQualityState()
             publishNowPlaying()
             return
         }
@@ -164,6 +174,7 @@ final class PlaybackController: ObservableObject {
         lyrics = []
         currentTime = 0
         duration = 0
+        resetQualityState()
         publishNowPlaying()
     }
 
@@ -172,8 +183,20 @@ final class PlaybackController: ObservableObject {
         UserDefaults.standard.set(mode.rawValue, forKey: "moe.native.mode")
     }
 
-    func skip(by seconds: Double) {
-        seek(to: currentTime + seconds)
+    func switchQuality(_ option: QualityOption) {
+        guard !playingLocalFile, session?.isAuthenticated == true else { return }
+        if resolvedQuality == option.value { return }
+        if let quality = AudioQuality(rawValue: option.value), settings?.quality != quality {
+            settings?.quality = quality
+            return
+        }
+        Task { await loadCurrent(autoplay: isPlaying, preserveTime: currentTime, qualityOverride: option.value, keepLyrics: true) }
+    }
+
+    func applyPreferredQuality(_ quality: String) {
+        guard currentSong != nil, !playingLocalFile else { return }
+        guard resolvedQuality != quality else { return }
+        Task { await loadCurrent(autoplay: isPlaying, preserveTime: currentTime, qualityOverride: quality, keepLyrics: true) }
     }
 
     func seek(to time: Double) {
@@ -192,35 +215,86 @@ final class PlaybackController: ObservableObject {
         seek(to: currentTime)
     }
 
-    private func loadCurrent(autoplay: Bool) async {
+    private func loadCurrent(
+        autoplay: Bool,
+        preserveTime: Double? = nil,
+        qualityOverride: String? = nil,
+        keepLyrics: Bool = false
+    ) async {
         guard let song = currentSong else { return }
+        loadGeneration += 1
+        let generation = loadGeneration
         errorMessage = ""
-        lyrics = []
-        lyricsMessage = "正在获取歌词…"
-        currentTime = 0
-        duration = Double(song.durationMs) / 1000
+        if !keepLyrics {
+            lyrics = []
+            lyricsMessage = "正在获取歌词…"
+        }
+        if preserveTime == nil {
+            currentTime = 0
+            duration = Double(song.durationMs) / 1000
+            qualityOptions = []
+            resolvedQuality = ""
+            playingLocalFile = false
+        } else {
+            isSwitchingQuality = true
+        }
 
         do {
             let item: AVPlayerItem
-            if let local = downloads?.localAudioURL(for: song.hash) {
+            if let local = downloads?.localAudioURL(for: song.hash), preserveTime == nil || playingLocalFile {
                 item = AVPlayerItem(url: local)
+                playingLocalFile = true
+                qualityOptions = []
+                resolvedQuality = ""
             } else {
-                let resolved = try await MusicAPI.songURL(hash: song.hash, authenticated: session?.isAuthenticated ?? false)
+                let preferred = qualityOverride ?? settings?.quality.rawValue ?? AudioQuality.standard.rawValue
+                let resolved = try await MusicAPI.resolvePlayback(
+                    hash: song.hash,
+                    preferredQuality: preferred,
+                    authenticated: session?.isAuthenticated ?? false,
+                    cachedOptions: qualityOptions
+                )
+                guard generation == loadGeneration else { return }
                 item = AVPlayerItem(url: resolved.url)
+                playingLocalFile = false
+                qualityOptions = resolved.options
+                resolvedQuality = resolved.quality
             }
+            guard generation == loadGeneration else { return }
             player.replaceCurrentItem(with: item)
+            if let preserveTime {
+                seek(to: preserveTime)
+            }
             if autoplay {
                 player.play()
                 isPlaying = true
+            } else {
+                player.pause()
+                isPlaying = false
             }
             publishNowPlaying()
-            await loadLyrics(for: song)
-            loadArtwork(for: song)
+            if !keepLyrics {
+                await loadLyrics(for: song)
+                loadArtwork(for: song)
+            }
         } catch {
+            guard generation == loadGeneration else { return }
             errorMessage = error.localizedDescription
             isPlaying = false
-            lyricsMessage = "暂无歌词"
+            if !keepLyrics {
+                lyricsMessage = "暂无歌词"
+            }
         }
+        if generation == loadGeneration {
+            isSwitchingQuality = false
+        }
+    }
+
+    private func resetQualityState() {
+        qualityOptions = []
+        resolvedQuality = ""
+        playingLocalFile = false
+        isSwitchingQuality = false
     }
 
     private func loadLyrics(for song: Song) async {
@@ -316,16 +390,6 @@ final class PlaybackController: ObservableObject {
             self?.seek(to: event.positionTime)
             return .success
         }
-        center.skipForwardCommand.preferredIntervals = [15]
-        center.skipForwardCommand.addTarget { [weak self] _ in
-            self?.skip(by: 15)
-            return .success
-        }
-        center.skipBackwardCommand.preferredIntervals = [15]
-        center.skipBackwardCommand.addTarget { [weak self] _ in
-            self?.skip(by: -15)
-            return .success
-        }
         center.seekForwardCommand.addTarget { [weak self] event in
             guard let self, let event = event as? MPSeekCommandEvent else { return .commandFailed }
             if event.type == .beginSeeking {
@@ -387,5 +451,31 @@ final class PlaybackController: ObservableObject {
             }
         }
         artworkTask?.resume()
+    }
+
+    private func observeRouteChanges() {
+        routeObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            Task { @MainActor in
+                self?.handleRouteChange(notification)
+            }
+        }
+    }
+
+    private func handleRouteChange(_ notification: Notification) {
+        guard settings?.pauseOnRouteChange == true, isPlaying else { return }
+        guard let reasonValue = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+              let reason = AVAudioSession.RouteChangeReason(rawValue: reasonValue) else { return }
+        switch reason {
+        case .oldDeviceUnavailable, .newDeviceAvailable, .routeConfigurationChange:
+            player.pause()
+            isPlaying = false
+            publishNowPlaying()
+        default:
+            break
+        }
     }
 }

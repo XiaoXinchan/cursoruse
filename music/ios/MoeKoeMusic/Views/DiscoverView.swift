@@ -53,7 +53,7 @@ struct DiscoverView: View {
                     }
                 }
             }
-            .background(MoeTheme.background.ignoresSafeArea())
+            .background(Color(uiColor: .systemBackground).ignoresSafeArea())
             .navigationTitle("发现")
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {

@@ -2,7 +2,6 @@ import SwiftUI
 
 struct LyricsPage: View {
     @EnvironmentObject private var app: AppModel
-    @State private var showTranslation = true
     @State private var message = ""
 
     var body: some View {
@@ -20,8 +19,8 @@ struct LyricsPage: View {
                                     VStack(spacing: 4) {
                                         Text(line.text)
                                             .font(isActive(line) ? .title3.bold() : .body)
-                                            .foregroundColor(isActive(line) ? MoeTheme.accent : .primary)
-                                        if showTranslation, !line.translated.isEmpty {
+                                            .foregroundColor(isActive(line) ? Color.accentColor : .primary)
+                                        if app.settings.lyricsTranslation, !line.translated.isEmpty {
                                             Text(line.translated)
                                                 .font(.subheadline)
                                                 .foregroundColor(.secondary)
@@ -43,12 +42,10 @@ struct LyricsPage: View {
             }
 
             HStack(spacing: 12) {
-                Button(showTranslation ? "隐藏翻译" : "显示翻译") {
-                    showTranslation.toggle()
-                }
-                Button("下载歌曲") {
-                    guard let song = app.player.currentSong else { return }
-                    Task { await app.downloads.download(song: song, authenticated: app.session.isAuthenticated) }
+                QualityMenu(compact: true)
+                DownloadSongButton(song: app.player.currentSong, compact: true)
+                Button(app.settings.lyricsTranslation ? "隐藏翻译" : "显示翻译") {
+                    app.settings.lyricsTranslation.toggle()
                 }
                 Button("下载歌词") {
                     guard let song = app.player.currentSong else { return }
@@ -102,7 +99,7 @@ struct QueueView: View {
                         HStack {
                             SongRow(song: song)
                             if index == app.player.currentIndex {
-                                Image(systemName: "speaker.wave.2.fill").foregroundColor(MoeTheme.accent)
+                                Image(systemName: "speaker.wave.2.fill").foregroundColor(.accentColor)
                             }
                         }
                     }

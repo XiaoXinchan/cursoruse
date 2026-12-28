@@ -9,8 +9,12 @@ struct FullPlayerView: View {
     var body: some View {
         NavigationView {
             ZStack {
-                LinearGradient(colors: [Color.pink.opacity(0.35), MoeTheme.background], startPoint: .top, endPoint: .bottom)
-                    .ignoresSafeArea()
+                LinearGradient(
+                    colors: [app.settings.themeColor.color.opacity(0.28), Color(uiColor: .systemBackground)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .ignoresSafeArea()
                 VStack(spacing: 16) {
                     Picker("", selection: $page) {
                         Text("播放").tag(0)
@@ -45,6 +49,8 @@ struct FullPlayerView: View {
             }
         }
         .navigationViewStyle(.stack)
+        .preferredColorScheme(app.settings.appearance.colorScheme)
+        .tint(app.settings.themeColor.color)
     }
 
     private var playerPage: some View {
@@ -62,13 +68,26 @@ struct FullPlayerView: View {
             }
             .padding(.horizontal)
 
+            actionRow
             ProgressBlock()
             transport
-            extraControls
+            if app.player.isSwitchingQuality {
+                Text("正在切换音质…").font(.footnote).foregroundColor(.secondary)
+            }
             if !app.player.errorMessage.isEmpty {
                 Text(app.player.errorMessage).font(.footnote).foregroundColor(.red).padding(.horizontal)
             }
+            if !app.downloads.lastError.isEmpty {
+                Text(app.downloads.lastError).font(.footnote).foregroundColor(.red).padding(.horizontal)
+            }
             Spacer()
+        }
+    }
+
+    private var actionRow: some View {
+        HStack(spacing: 12) {
+            QualityMenu()
+            DownloadSongButton(song: app.player.currentSong)
         }
     }
 
@@ -92,26 +111,6 @@ struct FullPlayerView: View {
             }
         }
         .foregroundColor(.primary)
-    }
-
-    private var extraControls: some View {
-        HStack(spacing: 22) {
-            Button("−15") { app.player.skip(by: -15) }
-            Button("＋15") { app.player.skip(by: 15) }
-            Button {
-                guard let song = app.player.currentSong else { return }
-                Task { await app.downloads.download(song: song, authenticated: app.session.isAuthenticated) }
-            } label: {
-                if app.downloads.activeHash == app.player.currentSong?.hash {
-                    ProgressView()
-                } else {
-                    Label(app.downloads.isDownloaded(app.player.currentSong?.hash ?? "") ? "已下载" : "下载", systemImage: "arrow.down.circle")
-                }
-            }
-        }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 10)
-        .moeGlass(in: Capsule())
     }
 }
 

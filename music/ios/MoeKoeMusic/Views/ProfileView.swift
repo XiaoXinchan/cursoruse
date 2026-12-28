@@ -23,8 +23,14 @@ struct ProfileView: View {
                         NavigationLink("登录酷狗账号", destination: LoginView())
                     }
                 }
+                Section {
+                    NavigationLink(destination: SettingsView()) {
+                        Label("设置", systemImage: "gearshape")
+                    }
+                }
                 Section("播放") {
                     Text("播放模式：\(app.player.mode.title)")
+                    Text("默认音质：\(app.settings.quality.detail)")
                     Text("后台播放、锁屏控制和耳机线控已接入系统媒体中心。")
                         .font(.footnote)
                         .foregroundColor(.secondary)
@@ -34,13 +40,6 @@ struct ProfileView: View {
                     if !app.downloads.lastError.isEmpty {
                         Text(app.downloads.lastError).foregroundColor(.red)
                     }
-                }
-                Section("服务") {
-                    Text("接口：\(APIClient.baseURL.absoluteString)")
-                        .font(.footnote)
-                    Text("该地址目前只有 IPv6。需要手机网络本身支持 IPv6。")
-                        .font(.footnote)
-                        .foregroundColor(.secondary)
                 }
             }
             .navigationTitle("我的")

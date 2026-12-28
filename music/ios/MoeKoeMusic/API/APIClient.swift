@@ -108,15 +108,87 @@ enum MusicAPI {
         return JSONValue.array(json["data"]).compactMap(PlaylistSummary.parse)
     }
 
-    static func songURL(hash: String, quality: String = "128", authenticated: Bool) async throws -> (url: URL, ext: String) {
+    static func qualityOptions(hash: String) async -> [QualityOption] {
+        guard let json = try? await APIClient.shared.get("/privilege/lite", query: ["hash": hash]) else { return [] }
+        var variants: [[String: Any]] = []
+        for item in JSONValue.array(json["data"]) {
+            let dict = JSONValue.dictionary(item)
+            variants.append(dict)
+            for related in JSONValue.array(dict["relate_goods"]) {
+                variants.append(JSONValue.dictionary(related))
+            }
+        }
+        var seen = Set<String>()
+        var options: [QualityOption] = []
+        for variant in variants {
+            let hash = JSONValue.string(variant["hash"])
+            let quality = JSONValue.string(variant["quality"])
+            if variant["level"] != nil, JSONValue.int(variant["level"]) == 0 { continue }
+            guard !hash.isEmpty, AudioQuality.levels.contains(quality), !seen.contains(quality) else { continue }
+            seen.insert(quality)
+            options.append(QualityOption(value: quality, hash: hash, label: AudioQuality.label(for: quality)))
+        }
+        return options.sorted {
+            (AudioQuality.levels.firstIndex(of: $0.value) ?? 0) > (AudioQuality.levels.firstIndex(of: $1.value) ?? 0)
+        }
+    }
+
+    static func resolvePlayback(
+        hash: String,
+        preferredQuality: String,
+        authenticated: Bool,
+        cachedOptions: [QualityOption] = []
+    ) async throws -> (url: URL, ext: String, quality: String, options: [QualityOption]) {
+        if !authenticated {
+            let resolved = try await requestSongURL(hash: hash, quality: nil, authenticated: false)
+            return (resolved.url, resolved.ext, "", [])
+        }
+
+        var options = cachedOptions
+        if options.isEmpty {
+            options = await qualityOptions(hash: hash)
+        }
+
+        var candidates: [(hash: String, quality: String)] = []
+        if options.isEmpty {
+            candidates = AudioQuality.fallbackChain(for: preferredQuality).map { (hash, $0) }
+        } else {
+            let byQuality = Dictionary(uniqueKeysWithValues: options.map { ($0.value, $0) })
+            candidates = AudioQuality.fallbackChain(for: preferredQuality).compactMap { quality in
+                guard let option = byQuality[quality] else { return nil }
+                return (option.hash, option.value)
+            }
+            if candidates.isEmpty {
+                candidates = AudioQuality.fallbackChain(for: preferredQuality).map { (hash, $0) }
+            }
+        }
+
+        var lastError: Error = APIError.server("这首歌暂时无法播放")
+        for candidate in candidates {
+            do {
+                let resolved = try await requestSongURL(hash: candidate.hash, quality: candidate.quality, authenticated: true)
+                if resolved.ext.lowercased() == "mp4" { continue }
+                return (resolved.url, resolved.ext, candidate.quality, options)
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError
+    }
+
+    private static func requestSongURL(hash: String, quality: String?, authenticated: Bool) async throws -> (url: URL, ext: String) {
         var query = ["hash": hash]
         if authenticated {
-            query["quality"] = quality
+            query["quality"] = quality ?? "128"
             query["ppage_id"] = "356753938"
         } else {
             query["free_part"] = "1"
         }
         let json = try await APIClient.shared.get("/song/url", query: query)
+        if json["status"] != nil, JSONValue.int(json["status"]) != 1 {
+            let message = JSONValue.string(json["error"])
+            throw APIError.server(message.isEmpty ? "这首歌暂时无法播放" : message)
+        }
         let urlString: String
         if let urls = json["url"] as? [String], let first = urls.first, !first.isEmpty {
             urlString = first
@@ -135,6 +207,32 @@ enum MusicAPI {
         }
         let ext = JSONValue.firstString(json, keys: ["extName", "extname"])
         return (url, ext.isEmpty ? (url.pathExtension.isEmpty ? "mp3" : url.pathExtension) : ext)
+    }
+
+    static func hotKeywords() async -> [String] {
+        guard let json = try? await APIClient.shared.get("/search/hot") else { return [] }
+        var keywords: [String] = []
+        var seen = Set<String>()
+        let data = JSONValue.dictionary(json["data"])
+        let boards = JSONValue.array(data["list"]).isEmpty ? JSONValue.array(json["data"]) : JSONValue.array(data["list"])
+        for board in boards {
+            let dict = JSONValue.dictionary(board)
+            let items = JSONValue.array(dict["keywords"]).isEmpty ? JSONValue.array(dict["list"]) : JSONValue.array(dict["keywords"])
+            for item in items {
+                let keyword: String
+                if let text = item as? String {
+                    keyword = text
+                } else {
+                    keyword = JSONValue.firstString(JSONValue.dictionary(item), keys: ["keyword", "Keyword", "name"])
+                }
+                let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty, !seen.contains(trimmed) else { continue }
+                seen.insert(trimmed)
+                keywords.append(trimmed)
+                if keywords.count >= 12 { return keywords }
+            }
+        }
+        return keywords
     }
 
     static func lyrics(hash: String) async throws -> String {

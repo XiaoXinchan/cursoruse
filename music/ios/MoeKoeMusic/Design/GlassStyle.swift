@@ -1,8 +1,10 @@
 import SwiftUI
+import UIKit
 
 enum MoeTheme {
-    static let accent = Color(red: 0.93, green: 0.38, blue: 0.55)
-    static let background = Color(red: 0.98, green: 0.95, blue: 0.96)
+    static var accent: Color { Color.accentColor }
+    static var background: Color { Color(uiColor: .systemBackground) }
+    static var groupedBackground: Color { Color(uiColor: .systemGroupedBackground) }
 }
 
 struct GlassBackground<S: Shape>: ViewModifier {
@@ -16,7 +18,7 @@ struct GlassBackground<S: Shape>: ViewModifier {
         } else {
             content
                 .background(.ultraThinMaterial, in: shape)
-                .overlay(shape.stroke(Color.white.opacity(0.35), lineWidth: 0.6))
+                .overlay(shape.stroke(Color.primary.opacity(0.12), lineWidth: 0.6))
         }
     }
 }
@@ -55,9 +57,9 @@ struct CoverImage: View {
 
     private var placeholder: some View {
         ZStack {
-            Color.pink.opacity(0.15)
+            Color.accentColor.opacity(0.15)
             Image(systemName: "music.note")
-                .foregroundColor(MoeTheme.accent)
+                .foregroundColor(.accentColor)
         }
     }
 }

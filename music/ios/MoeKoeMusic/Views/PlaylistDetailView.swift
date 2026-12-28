@@ -36,9 +36,8 @@ struct PlaylistDetailView: View {
                     }
                     .swipeActions {
                         Button("下载") {
-                            Task { await app.downloads.download(song: song, authenticated: app.session.isAuthenticated) }
+                            Task { await app.downloadSong(song) }
                         }
-                        .tint(MoeTheme.accent)
                         Button("下一首") {
                             app.player.playNext(song)
                         }

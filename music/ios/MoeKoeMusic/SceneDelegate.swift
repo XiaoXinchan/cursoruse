@@ -14,6 +14,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let window = UIWindow(windowScene: windowScene)
         let root = RootView().environmentObject(appModel)
         window.rootViewController = UIHostingController(rootView: root)
+        window.backgroundColor = .systemBackground
         window.makeKeyAndVisible()
         self.window = window
     }
