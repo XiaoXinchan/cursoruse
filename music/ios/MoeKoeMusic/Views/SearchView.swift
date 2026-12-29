@@ -219,6 +219,7 @@ struct SearchView: View {
                     ForEach(Array(songs.prefix(8).enumerated()), id: \.element.id) { index, song in
                         Button {
                             app.player.play(songs: Array(songs.prefix(8)), startAt: index)
+                            app.player.showFullPlayer = true
                         } label: {
                             SongRow(song: song, downloaded: app.downloads.isDownloaded(song.hash))
                         }
@@ -267,6 +268,7 @@ struct SearchView: View {
         List(Array(items.enumerated()), id: \.element.id) { index, song in
             Button {
                 app.player.play(songs: items, startAt: index)
+                app.player.showFullPlayer = true
             } label: {
                 SongRow(song: song, downloaded: app.downloads.isDownloaded(song.hash))
             }
