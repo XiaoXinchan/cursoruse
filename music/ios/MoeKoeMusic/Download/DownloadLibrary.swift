@@ -48,7 +48,7 @@ final class DownloadLibrary: ObservableObject {
         lastError = ""
         do {
             let resolved = try await MusicAPI.resolvePlayback(hash: song.hash, preferredQuality: quality, authenticated: authenticated)
-            let (tempURL, response) = try await URLSession.shared.download(from: resolved.url)
+            let tempURL = try await fetchAudioFile(from: resolved.url)
             progress = 0.85
             let ext = resolved.ext.isEmpty ? "mp3" : resolved.ext
             let fileName = sanitized("\(song.artist) - \(song.name).\(song.hash).\(ext)")
@@ -57,7 +57,6 @@ final class DownloadLibrary: ObservableObject {
                 try fileManager.removeItem(at: destination)
             }
             try fileManager.moveItem(at: tempURL, to: destination)
-            _ = response
 
             var lyricFile = ""
             if let lyricText = try? await MusicAPI.lyrics(hash: song.hash) {
@@ -138,6 +137,40 @@ final class DownloadLibrary: ObservableObject {
         if let data = try? JSONEncoder().encode(tracks) {
             try? data.write(to: indexURL, options: .atomic)
         }
+    }
+
+    private func fetchAudioFile(from url: URL) async throws -> URL {
+        var lastError: Error = APIError.server("下载失败")
+        for candidate in downloadCandidates(for: url) {
+            do {
+                let (tempURL, response) = try await URLSession.shared.download(from: candidate)
+                if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                    try? fileManager.removeItem(at: tempURL)
+                    lastError = APIError.server("下载失败（\(http.statusCode)）")
+                    continue
+                }
+                let size = (try? fileManager.attributesOfItem(atPath: tempURL.path)[.size] as? NSNumber)?.intValue ?? 0
+                if size < 1024 {
+                    try? fileManager.removeItem(at: tempURL)
+                    lastError = APIError.server("下载内容无效")
+                    continue
+                }
+                return tempURL
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError
+    }
+
+    private func downloadCandidates(for url: URL) -> [URL] {
+        guard url.scheme?.lowercased() == "http",
+              var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return [url]
+        }
+        components.scheme = "https"
+        guard let secureURL = components.url, secureURL != url else { return [url] }
+        return [secureURL, url]
     }
 
     private func sanitized(_ name: String) -> String {
