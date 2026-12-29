@@ -41,13 +41,13 @@ final class DownloadLibrary: ObservableObject {
         return try? String(contentsOf: url, encoding: .utf8)
     }
 
-    func download(song: Song, authenticated: Bool) async {
+    func download(song: Song, authenticated: Bool, quality: String) async {
         if isDownloaded(song.hash) { return }
         activeHash = song.hash
         progress = 0
         lastError = ""
         do {
-            let resolved = try await MusicAPI.songURL(hash: song.hash, authenticated: authenticated)
+            let resolved = try await MusicAPI.resolvePlayback(hash: song.hash, preferredQuality: quality, authenticated: authenticated)
             let (tempURL, response) = try await URLSession.shared.download(from: resolved.url)
             progress = 0.85
             let ext = resolved.ext.isEmpty ? "mp3" : resolved.ext

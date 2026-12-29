@@ -22,7 +22,7 @@ struct SongRow: View {
             Spacer()
             if downloaded {
                 Image(systemName: "arrow.down.circle.fill")
-                    .foregroundColor(MoeTheme.accent)
+                    .foregroundColor(.accentColor)
             }
             if !trailing.isEmpty {
                 Text(trailing)
@@ -31,6 +31,8 @@ struct SongRow: View {
             }
         }
         .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
     }
 }
 
@@ -42,7 +44,7 @@ struct EmptyState: View {
         VStack(spacing: 8) {
             Image(systemName: "music.note.list")
                 .font(.largeTitle)
-                .foregroundColor(MoeTheme.accent)
+                .foregroundColor(.accentColor)
             Text(title).font(.headline)
             Text(subtitle)
                 .font(.subheadline)

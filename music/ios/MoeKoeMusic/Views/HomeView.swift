@@ -6,11 +6,18 @@ struct HomeView: View {
     @State private var playlists: [PlaylistSummary] = []
     @State private var loading = true
     @State private var errorText = ""
+    @State private var pendingReload = false
 
     var body: some View {
         NavigationView {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    if app.settings.greetings {
+                        Text(app.settings.greetingText)
+                            .font(.title3.weight(.semibold))
+                            .padding(.horizontal)
+                            .padding(.top, 8)
+                    }
                     if !errorText.isEmpty {
                         Text(errorText)
                             .font(.footnote)
@@ -50,9 +57,12 @@ struct HomeView: View {
                     }
                     .padding(.horizontal)
                 }
-                .padding(.bottom, 120)
+                .padding(.bottom, app.player.currentSong == nil ? 24 : 88)
             }
-            .background(MoeTheme.background.ignoresSafeArea())
+            .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+            .overlay(alignment: .bottom) {
+                MiniPlayerBar()
+            }
             .navigationTitle("首页")
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -63,6 +73,13 @@ struct HomeView: View {
             }
             .task { await load() }
             .refreshable { await load() }
+            .onChange(of: app.contentReloadID) { _ in
+                if loading {
+                    pendingReload = true
+                } else if needsReload {
+                    Task { await load() }
+                }
+            }
         }
         .navigationViewStyle(.stack)
     }
@@ -71,6 +88,10 @@ struct HomeView: View {
         Text(text)
             .font(.title3.bold())
             .padding(.horizontal)
+    }
+
+    private var needsReload: Bool {
+        !errorText.isEmpty || (songs.isEmpty && playlists.isEmpty)
     }
 
     private func load() async {
@@ -87,5 +108,11 @@ struct HomeView: View {
             errorText = error.localizedDescription
         }
         loading = false
+        if pendingReload {
+            pendingReload = false
+            if needsReload {
+                await load()
+            }
+        }
     }
 }

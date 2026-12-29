@@ -23,24 +23,21 @@ struct ProfileView: View {
                         NavigationLink("登录酷狗账号", destination: LoginView())
                     }
                 }
-                Section("播放") {
-                    Text("播放模式：\(app.player.mode.title)")
-                    Text("后台播放、锁屏控制和耳机线控已接入系统媒体中心。")
-                        .font(.footnote)
-                        .foregroundColor(.secondary)
-                }
-                Section("下载") {
-                    Text("已保存 \(app.downloads.tracks.count) 首到 App 文档目录")
-                    if !app.downloads.lastError.isEmpty {
-                        Text(app.downloads.lastError).foregroundColor(.red)
+                Section {
+                    NavigationLink(destination: PlayHistoryView()) {
+                        HStack {
+                            Label("播放记录", systemImage: "clock")
+                            Spacer()
+                            Text("\(app.history.items.count) 首")
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                    NavigationLink(destination: SettingsView()) {
+                        Label("设置", systemImage: "gearshape")
                     }
                 }
-                Section("服务") {
-                    Text("接口：\(APIClient.baseURL.absoluteString)")
-                        .font(.footnote)
-                    Text("该地址目前只有 IPv6。需要手机网络本身支持 IPv6。")
-                        .font(.footnote)
-                        .foregroundColor(.secondary)
+                Section("下载") {
+                    Text("已保存 \(app.downloads.tracks.count) 首")
                 }
             }
             .navigationTitle("我的")

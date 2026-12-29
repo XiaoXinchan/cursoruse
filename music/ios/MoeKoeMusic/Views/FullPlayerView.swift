@@ -3,73 +3,127 @@ import SwiftUI
 struct FullPlayerView: View {
     @EnvironmentObject private var app: AppModel
     @Environment(\.dismiss) private var dismiss
-    @State private var page = 0
     @State private var showQueue = false
+    @State private var lyricMessage = ""
 
     var body: some View {
-        NavigationView {
-            ZStack {
-                LinearGradient(colors: [Color.pink.opacity(0.35), MoeTheme.background], startPoint: .top, endPoint: .bottom)
-                    .ignoresSafeArea()
-                VStack(spacing: 16) {
-                    Picker("", selection: $page) {
-                        Text("播放").tag(0)
-                        Text("歌词").tag(1)
-                    }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal)
+        ZStack {
+            CoverCarouselBackground(images: carouselImages)
+            LinearGradient(
+                colors: [
+                    Color.black.opacity(0.08),
+                    Color.black.opacity(0.28),
+                    Color.black.opacity(0.55),
+                    Color.black.opacity(0.78)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea()
 
-                    if page == 0 {
-                        playerPage
-                    } else {
-                        LyricsPage()
-                    }
-                }
-            }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
+            VStack(spacing: 12) {
+                HStack {
                     Button("关闭") { dismiss() }
+                        .foregroundColor(.white)
+                    Spacer()
                 }
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button {
-                        showQueue = true
-                    } label: {
-                        Image(systemName: "list.bullet")
+                .padding(.horizontal, 20)
+                .padding(.top, 8)
+
+                HStack(spacing: 12) {
+                    CoverImage(urlString: app.player.currentSong?.coverURL ?? "", cornerRadius: 16)
+                        .frame(width: 72, height: 72)
+                        .shadow(radius: 8)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(app.player.currentSong?.name ?? "未在播放")
+                            .font(.headline)
+                            .foregroundColor(.white)
+                            .lineLimit(2)
+                        Text(app.player.currentSong?.artist ?? "")
+                            .font(.subheadline)
+                            .foregroundColor(.white.opacity(0.72))
+                            .lineLimit(1)
                     }
+                    Spacer()
+                }
+                .padding(.horizontal, 20)
+
+                LyricsScrollView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                actionRow
+                ProgressBlock()
+                transport
+
+                if app.player.isSwitchingQuality {
+                    Text("正在切换音质…").font(.footnote).foregroundColor(.white.opacity(0.72))
+                }
+                if !app.player.errorMessage.isEmpty {
+                    Text(app.player.errorMessage).font(.footnote).foregroundColor(.red).padding(.horizontal)
+                }
+                if !lyricMessage.isEmpty {
+                    Text(lyricMessage).font(.caption).foregroundColor(.white.opacity(0.72))
+                }
+                if !app.downloads.lastError.isEmpty {
+                    Text(app.downloads.lastError).font(.footnote).foregroundColor(.red).padding(.horizontal)
                 }
             }
-            .sheet(isPresented: $showQueue) {
-                QueueView()
-                    .environmentObject(app)
+            .padding(.bottom, 12)
+
+            if showQueue {
+                Color.black.opacity(0.001)
+                    .ignoresSafeArea()
+                    .onTapGesture { showQueue = false }
             }
         }
-        .navigationViewStyle(.stack)
+        .overlay(alignment: .bottomTrailing) {
+            if showQueue {
+                QueuePopupView {
+                    showQueue = false
+                }
+                .padding(.trailing, 48)
+                .padding(.bottom, 86)
+            }
+        }
+        .preferredColorScheme(.dark)
+        .tint(app.settings.themeColor.color)
+        .onAppear {
+            app.player.refreshCoverCarousel()
+        }
+        .onChange(of: app.player.currentSong?.hash) { _ in
+            app.player.refreshCoverCarousel()
+        }
     }
 
-    private var playerPage: some View {
-        VStack(spacing: 18) {
-            Spacer()
-            CoverImage(urlString: app.player.currentSong?.coverURL ?? "", cornerRadius: 24)
-                .frame(width: 260, height: 260)
-                .shadow(radius: 16)
-            VStack(spacing: 6) {
-                Text(app.player.currentSong?.name ?? "未在播放")
-                    .font(.title2.bold())
-                    .multilineTextAlignment(.center)
-                Text(app.player.currentSong?.artist ?? "")
-                    .foregroundColor(.secondary)
-            }
-            .padding(.horizontal)
-
-            ProgressBlock()
-            transport
-            extraControls
-            if !app.player.errorMessage.isEmpty {
-                Text(app.player.errorMessage).font(.footnote).foregroundColor(.red).padding(.horizontal)
-            }
-            Spacer()
+    private var carouselImages: [String] {
+        if !app.player.coverCarouselImages.isEmpty {
+            return app.player.coverCarouselImages
         }
+        let cover = app.player.currentSong?.coverURL ?? ""
+        return cover.isEmpty ? [] : [cover]
+    }
+
+    private var actionRow: some View {
+        HStack(spacing: 18) {
+            QualityMenu()
+            DownloadSongButton(song: app.player.currentSong)
+            Button {
+                guard let song = app.player.currentSong else { return }
+                Task {
+                    do {
+                        _ = try await app.downloads.downloadLyrics(for: song)
+                        lyricMessage = "歌词已保存到文件"
+                    } catch {
+                        lyricMessage = error.localizedDescription
+                    }
+                }
+            } label: {
+                Image(systemName: "text.badge.arrow.down")
+                    .font(.title3)
+            }
+            .accessibilityLabel("下载歌词")
+        }
+        .foregroundColor(.white)
     }
 
     private var transport: some View {
@@ -87,31 +141,47 @@ struct FullPlayerView: View {
             Button { app.player.playNextTrack() } label: {
                 Image(systemName: "forward.fill").font(.title)
             }
-            Button { showQueue = true } label: {
+            Button { showQueue.toggle() } label: {
                 Image(systemName: "list.bullet")
             }
+            .accessibilityLabel("播放列表")
         }
-        .foregroundColor(.primary)
+        .foregroundColor(.white)
+        .padding(.horizontal, 20)
     }
+}
 
-    private var extraControls: some View {
-        HStack(spacing: 22) {
-            Button("−15") { app.player.skip(by: -15) }
-            Button("＋15") { app.player.skip(by: 15) }
-            Button {
-                guard let song = app.player.currentSong else { return }
-                Task { await app.downloads.download(song: song, authenticated: app.session.isAuthenticated) }
-            } label: {
-                if app.downloads.activeHash == app.player.currentSong?.hash {
-                    ProgressView()
-                } else {
-                    Label(app.downloads.isDownloaded(app.player.currentSong?.hash ?? "") ? "已下载" : "下载", systemImage: "arrow.down.circle")
+struct CoverCarouselBackground: View {
+    let images: [String]
+    @State private var index = 0
+    private let timer = Timer.publish(every: 4, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        ZStack {
+            Color(red: 22 / 255, green: 22 / 255, blue: 22 / 255)
+            if images.isEmpty {
+                Color.accentColor.opacity(0.18)
+            } else {
+                ForEach(Array(images.enumerated()), id: \.offset) { offset, url in
+                    PosterBackgroundImage(urlString: url)
+                        .opacity(offset == index ? 1 : 0)
                 }
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 10)
-        .moeGlass(in: Capsule())
+        .ignoresSafeArea()
+        .animation(.easeInOut(duration: 1.2), value: index)
+        .onReceive(timer) { _ in
+            guard images.count > 1 else { return }
+            index = (index + 1) % images.count
+        }
+        .onChange(of: images) { _ in
+            index = 0
+        }
+        .task(id: images.joined(separator: "|")) {
+            for url in images.prefix(3) {
+                _ = await PosterImageCache.shared.image(for: url)
+            }
+        }
     }
 }
 
@@ -140,7 +210,7 @@ struct ProgressBlock: View {
                 Text(format(app.player.duration))
             }
             .font(.caption)
-            .foregroundColor(.secondary)
+            .foregroundColor(.white.opacity(0.72))
         }
         .padding(.horizontal, 24)
     }

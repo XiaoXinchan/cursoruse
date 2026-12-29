@@ -17,14 +17,32 @@ final class PlaybackController: ObservableObject {
     @Published var lyricsMessage: String = "暂无歌词"
     @Published var showFullPlayer = false
     @Published var isSeeking = false
+    @Published var qualityOptions: [QualityOption] = []
+    @Published var resolvedQuality = ""
+    @Published var isSwitchingQuality = false
+    @Published var playingLocalFile = false
+    @Published var coverCarouselImages: [String] = []
 
     private let player = AVPlayer()
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
+    private var routeObserver: NSObjectProtocol?
     private var artworkTask: URLSessionDataTask?
     private weak var session: SessionStore?
     private weak var downloads: DownloadLibrary?
+    private weak var settings: SettingsStore?
+    private weak var history: PlayHistoryStore?
     private var seekBeforeScrub: Float = 1
+    private var loadGeneration = 0
+    private var lastSavedProgress: Double = -1
+    private var didRestoreSession = false
+
+    private var sessionURL: URL {
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let root = documents.appendingPathComponent("HM&Music", isDirectory: true)
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        return root.appendingPathComponent("PlaybackSession.json")
+    }
 
     var currentSong: Song? {
         guard queue.indices.contains(currentIndex) else { return nil }
@@ -35,21 +53,66 @@ final class PlaybackController: ObservableObject {
         configureAudioSession()
         configureRemoteCommands()
         observePlayer()
+        observeRouteChanges()
         if let saved = UserDefaults.standard.string(forKey: "moe.native.mode"),
            let mode = PlaybackMode(rawValue: saved) {
             self.mode = mode
         }
     }
 
-    func attach(session: SessionStore, downloads: DownloadLibrary) {
+    func attach(session: SessionStore, downloads: DownloadLibrary, settings: SettingsStore, history: PlayHistoryStore) {
         self.session = session
         self.downloads = downloads
+        self.settings = settings
+        self.history = history
+        restoreLastSession()
+    }
+
+    func restoreLastSession() {
+        guard !didRestoreSession, queue.isEmpty else { return }
+        didRestoreSession = true
+        guard let data = try? Data(contentsOf: sessionURL),
+              let snapshot = try? JSONDecoder().decode(PlaybackSnapshot.self, from: data),
+              snapshot.songs.indices.contains(snapshot.currentIndex) else { return }
+        queue = snapshot.songs
+        currentIndex = snapshot.currentIndex
+        currentTime = max(snapshot.currentTime, 0)
+        duration = max(snapshot.duration, Double(snapshot.songs[snapshot.currentIndex].durationMs) / 1000)
+        coverCarouselImages = snapshot.songs[snapshot.currentIndex].coverURL.isEmpty ? [] : [snapshot.songs[snapshot.currentIndex].coverURL]
+        lyricsMessage = "正在获取歌词…"
+        publishNowPlaying()
+        Task { await loadCurrent(autoplay: false, preserveTime: currentTime, keepLyrics: false, recordHistory: false) }
+    }
+
+    func reloadRestoredSongIfNeeded() {
+        guard currentSong != nil, player.currentItem == nil else { return }
+        Task { await loadCurrent(autoplay: false, preserveTime: currentTime, keepLyrics: lyrics.isEmpty ? false : true, recordHistory: false) }
+    }
+
+    func saveSession() {
+        guard let song = currentSong else {
+            try? FileManager.default.removeItem(at: sessionURL)
+            return
+        }
+        let snapshot = PlaybackSnapshot(
+            songs: queue,
+            currentIndex: currentIndex,
+            currentTime: currentTime,
+            duration: duration > 0 ? duration : Double(song.durationMs) / 1000
+        )
+        if let data = try? JSONEncoder().encode(snapshot) {
+            try? data.write(to: sessionURL, options: .atomic)
+        }
+        lastSavedProgress = currentTime
     }
 
     func play(songs: [Song], startAt index: Int = 0) {
         guard !songs.isEmpty else { return }
         queue = songs
         currentIndex = min(max(index, 0), songs.count - 1)
+        currentTime = 0
+        duration = Double(songs[currentIndex].durationMs) / 1000
+        saveSession()
         Task { await loadCurrent(autoplay: true) }
     }
 
@@ -73,6 +136,7 @@ final class PlaybackController: ObservableObject {
         if isPlaying {
             player.pause()
             isPlaying = false
+            saveSession()
         } else {
             if player.currentItem == nil {
                 Task { await loadCurrent(autoplay: true) }
@@ -96,6 +160,8 @@ final class PlaybackController: ObservableObject {
         default:
             currentIndex = currentIndex == 0 ? queue.count - 1 : currentIndex - 1
         }
+        currentTime = 0
+        saveSession()
         Task { await loadCurrent(autoplay: true) }
     }
 
@@ -116,15 +182,21 @@ final class PlaybackController: ObservableObject {
         } else {
             player.pause()
             isPlaying = false
+            saveSession()
             publishNowPlaying()
             return
         }
+        currentTime = 0
+        saveSession()
         Task { await loadCurrent(autoplay: true) }
     }
 
     func playSong(at index: Int) {
         guard queue.indices.contains(index) else { return }
         currentIndex = index
+        currentTime = 0
+        duration = Double(queue[index].durationMs) / 1000
+        saveSession()
         Task { await loadCurrent(autoplay: true) }
     }
 
@@ -137,6 +209,9 @@ final class PlaybackController: ObservableObject {
             isPlaying = false
             currentIndex = 0
             lyrics = []
+            resetQualityState()
+            coverCarouselImages = []
+            saveSession()
             publishNowPlaying()
             return
         }
@@ -164,6 +239,9 @@ final class PlaybackController: ObservableObject {
         lyrics = []
         currentTime = 0
         duration = 0
+        resetQualityState()
+        coverCarouselImages = []
+        saveSession()
         publishNowPlaying()
     }
 
@@ -172,8 +250,20 @@ final class PlaybackController: ObservableObject {
         UserDefaults.standard.set(mode.rawValue, forKey: "moe.native.mode")
     }
 
-    func skip(by seconds: Double) {
-        seek(to: currentTime + seconds)
+    func switchQuality(_ option: QualityOption) {
+        guard !playingLocalFile, session?.isAuthenticated == true else { return }
+        if resolvedQuality == option.value { return }
+        if let quality = AudioQuality(rawValue: option.value), settings?.quality != quality {
+            settings?.quality = quality
+            return
+        }
+        Task { await loadCurrent(autoplay: isPlaying, preserveTime: currentTime, qualityOverride: option.value, keepLyrics: true) }
+    }
+
+    func applyPreferredQuality(_ quality: String) {
+        guard currentSong != nil, !playingLocalFile else { return }
+        guard resolvedQuality != quality else { return }
+        Task { await loadCurrent(autoplay: isPlaying, preserveTime: currentTime, qualityOverride: quality, keepLyrics: true) }
     }
 
     func seek(to time: Double) {
@@ -190,36 +280,129 @@ final class PlaybackController: ObservableObject {
     func endScrub() {
         isSeeking = false
         seek(to: currentTime)
+        saveSession()
     }
 
-    private func loadCurrent(autoplay: Bool) async {
+    private func loadCurrent(
+        autoplay: Bool,
+        preserveTime: Double? = nil,
+        qualityOverride: String? = nil,
+        keepLyrics: Bool = false,
+        recordHistory: Bool = true
+    ) async {
         guard let song = currentSong else { return }
+        loadGeneration += 1
+        let generation = loadGeneration
         errorMessage = ""
-        lyrics = []
-        lyricsMessage = "正在获取歌词…"
-        currentTime = 0
-        duration = Double(song.durationMs) / 1000
+        if !keepLyrics {
+            lyrics = []
+            lyricsMessage = "正在获取歌词…"
+        }
+        if preserveTime == nil {
+            currentTime = 0
+            duration = Double(song.durationMs) / 1000
+            qualityOptions = []
+            resolvedQuality = ""
+            playingLocalFile = false
+            coverCarouselImages = song.coverURL.isEmpty ? [] : [song.coverURL]
+            Task { await loadCoverCarousel(for: song, generation: generation) }
+        } else if qualityOverride != nil {
+            isSwitchingQuality = true
+        }
 
         do {
             let item: AVPlayerItem
-            if let local = downloads?.localAudioURL(for: song.hash) {
+            if qualityOverride == nil, let local = downloads?.localAudioURL(for: song.hash) {
                 item = AVPlayerItem(url: local)
+                playingLocalFile = true
+                qualityOptions = []
+                resolvedQuality = ""
             } else {
-                let resolved = try await MusicAPI.songURL(hash: song.hash, authenticated: session?.isAuthenticated ?? false)
+                let preferred = qualityOverride ?? settings?.quality.rawValue ?? AudioQuality.standard.rawValue
+                let resolved = try await MusicAPI.resolvePlayback(
+                    hash: song.hash,
+                    preferredQuality: preferred,
+                    authenticated: session?.isAuthenticated ?? false,
+                    cachedOptions: qualityOptions
+                )
+                guard generation == loadGeneration else { return }
                 item = AVPlayerItem(url: resolved.url)
+                playingLocalFile = false
+                qualityOptions = resolved.options
+                resolvedQuality = resolved.quality
             }
+            guard generation == loadGeneration else { return }
             player.replaceCurrentItem(with: item)
+            if let preserveTime {
+                isSeeking = true
+                await seekWhenReady(preserveTime, generation: generation)
+                isSeeking = false
+            }
+            guard generation == loadGeneration else { return }
             if autoplay {
                 player.play()
                 isPlaying = true
+            } else {
+                player.pause()
+                isPlaying = false
             }
             publishNowPlaying()
-            await loadLyrics(for: song)
-            loadArtwork(for: song)
+            saveSession()
+            if recordHistory {
+                history?.record(song)
+            }
+            if !keepLyrics {
+                await loadLyrics(for: song)
+                loadArtwork(for: song)
+            }
         } catch {
+            guard generation == loadGeneration else { return }
             errorMessage = error.localizedDescription
             isPlaying = false
-            lyricsMessage = "暂无歌词"
+            saveSession()
+            if !keepLyrics {
+                lyricsMessage = "暂无歌词"
+            }
+        }
+        if generation == loadGeneration {
+            isSwitchingQuality = false
+        }
+    }
+
+    private func seekWhenReady(_ time: Double, generation: Int) async {
+        for _ in 0..<40 {
+            guard generation == loadGeneration else { return }
+            if player.currentItem?.status == .readyToPlay {
+                seek(to: time)
+                return
+            }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        guard generation == loadGeneration else { return }
+        seek(to: time)
+    }
+
+    private func resetQualityState() {
+        qualityOptions = []
+        resolvedQuality = ""
+        playingLocalFile = false
+        isSwitchingQuality = false
+    }
+
+    func refreshCoverCarousel() {
+        guard let song = currentSong else { return }
+        Task { await loadCoverCarousel(for: song, generation: loadGeneration) }
+    }
+
+    private func loadCoverCarousel(for song: Song, generation: Int) async {
+        let images = await MusicAPI.coverImages(hash: song.hash, albumId: song.albumId, albumAudioId: song.albumAudioId)
+        guard generation == loadGeneration, currentSong?.hash == song.hash else { return }
+        if images.isEmpty {
+            if coverCarouselImages.isEmpty {
+                coverCarouselImages = song.coverURL.isEmpty ? [] : [song.coverURL]
+            }
+        } else {
+            coverCarouselImages = images
         }
     }
 
@@ -273,6 +456,9 @@ final class PlaybackController: ObservableObject {
                     self.duration = itemDuration
                 }
                 self.publishNowPlaying()
+                if abs(self.currentTime - self.lastSavedProgress) >= 2 {
+                    self.saveSession()
+                }
             }
         }
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main) { [weak self] _ in
@@ -314,16 +500,6 @@ final class PlaybackController: ObservableObject {
         center.changePlaybackPositionCommand.addTarget { [weak self] event in
             guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
             self?.seek(to: event.positionTime)
-            return .success
-        }
-        center.skipForwardCommand.preferredIntervals = [15]
-        center.skipForwardCommand.addTarget { [weak self] _ in
-            self?.skip(by: 15)
-            return .success
-        }
-        center.skipBackwardCommand.preferredIntervals = [15]
-        center.skipBackwardCommand.addTarget { [weak self] _ in
-            self?.skip(by: -15)
             return .success
         }
         center.seekForwardCommand.addTarget { [weak self] event in
@@ -387,5 +563,31 @@ final class PlaybackController: ObservableObject {
             }
         }
         artworkTask?.resume()
+    }
+
+    private func observeRouteChanges() {
+        routeObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            Task { @MainActor in
+                self?.handleRouteChange(notification)
+            }
+        }
+    }
+
+    private func handleRouteChange(_ notification: Notification) {
+        guard settings?.pauseOnRouteChange == true, isPlaying else { return }
+        guard let reasonValue = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+              let reason = AVAudioSession.RouteChangeReason(rawValue: reasonValue) else { return }
+        switch reason {
+        case .oldDeviceUnavailable, .newDeviceAvailable, .routeConfigurationChange:
+            player.pause()
+            isPlaying = false
+            publishNowPlaying()
+        default:
+            break
+        }
     }
 }

@@ -7,8 +7,46 @@ struct Song: Identifiable, Codable, Hashable {
     var album: String
     var coverURL: String
     var durationMs: Int
+    var albumId: String = ""
+    var albumAudioId: String = ""
 
     var id: String { hash }
+
+    enum CodingKeys: String, CodingKey {
+        case hash, name, artist, album, coverURL, durationMs, albumId, albumAudioId
+    }
+
+    init(
+        hash: String,
+        name: String,
+        artist: String,
+        album: String,
+        coverURL: String,
+        durationMs: Int,
+        albumId: String = "",
+        albumAudioId: String = ""
+    ) {
+        self.hash = hash
+        self.name = name
+        self.artist = artist
+        self.album = album
+        self.coverURL = coverURL
+        self.durationMs = durationMs
+        self.albumId = albumId
+        self.albumAudioId = albumAudioId
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        hash = try container.decode(String.self, forKey: .hash)
+        name = try container.decode(String.self, forKey: .name)
+        artist = try container.decode(String.self, forKey: .artist)
+        album = try container.decode(String.self, forKey: .album)
+        coverURL = try container.decode(String.self, forKey: .coverURL)
+        durationMs = try container.decode(Int.self, forKey: .durationMs)
+        albumId = try container.decodeIfPresent(String.self, forKey: .albumId) ?? ""
+        albumAudioId = try container.decodeIfPresent(String.self, forKey: .albumAudioId) ?? ""
+    }
 
     var durationText: String {
         let total = max(durationMs / 1000, 0)
@@ -43,6 +81,9 @@ struct Song: Identifiable, Codable, Hashable {
         }
         let duration = JSONValue.int(dict["time_length"] ?? dict["timelen"] ?? dict["duration"] ?? dict["Duration"] ?? dict["timeLength"])
         let durationMs = duration > 0 && duration < 10000 ? duration * 1000 : duration
+        let albumInfo = JSONValue.dictionary(dict["album_info"])
+        let albumId = JSONValue.firstString(dict, keys: ["album_id", "AlbumID", "albumid", "albumId"])
+        let albumAudioId = JSONValue.firstString(dict, keys: ["album_audio_id", "MixSongID", "mixsongid", "audio_id", "Audioid"])
 
         return Song(
             hash: hash,
@@ -50,7 +91,9 @@ struct Song: Identifiable, Codable, Hashable {
             artist: artist,
             album: album,
             coverURL: CoverURL.make(cover),
-            durationMs: durationMs
+            durationMs: durationMs,
+            albumId: albumId.isEmpty ? JSONValue.firstString(albumInfo, keys: ["album_id", "id"]) : albumId,
+            albumAudioId: albumAudioId
         )
     }
 }
@@ -65,7 +108,7 @@ struct PlaylistSummary: Identifiable, Hashable {
 
     static func parse(_ raw: Any) -> PlaylistSummary? {
         let dict = JSONValue.dictionary(raw)
-        let id = JSONValue.firstString(dict, keys: ["global_collection_id", "specialid", "listid", "id"])
+        let id = JSONValue.firstString(dict, keys: ["global_collection_id", "gid", "specialid", "listid", "id"])
         guard !id.isEmpty else { return nil }
         let name = JSONValue.firstString(dict, keys: ["specialname", "name", "listname"])
         let cover = JSONValue.firstString(dict, keys: ["flexible_cover", "img", "pic", "sizable_cover", "imgurl"])
@@ -125,6 +168,13 @@ enum PlaybackMode: String, CaseIterable, Codable {
         let index = all.firstIndex(of: self) ?? 0
         return all[(index + 1) % all.count]
     }
+}
+
+struct PlaybackSnapshot: Codable {
+    var songs: [Song]
+    var currentIndex: Int
+    var currentTime: Double
+    var duration: Double
 }
 
 struct LyricLine: Identifiable, Hashable {
