@@ -302,11 +302,18 @@ final class PlaybackController: ObservableObject {
         isSwitchingQuality = false
     }
 
+    func refreshCoverCarousel() {
+        guard let song = currentSong else { return }
+        Task { await loadCoverCarousel(for: song, generation: loadGeneration) }
+    }
+
     private func loadCoverCarousel(for song: Song, generation: Int) async {
-        let images = await MusicAPI.coverImages(hash: song.hash)
+        let images = await MusicAPI.coverImages(hash: song.hash, albumId: song.albumId, albumAudioId: song.albumAudioId)
         guard generation == loadGeneration, currentSong?.hash == song.hash else { return }
         if images.isEmpty {
-            coverCarouselImages = song.coverURL.isEmpty ? [] : [song.coverURL]
+            if coverCarouselImages.isEmpty {
+                coverCarouselImages = song.coverURL.isEmpty ? [] : [song.coverURL]
+            }
         } else {
             coverCarouselImages = images
         }

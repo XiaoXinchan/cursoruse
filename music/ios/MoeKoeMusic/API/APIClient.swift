@@ -239,27 +239,102 @@ enum MusicAPI {
         return keywords
     }
 
-    static func coverImages(hash: String) async -> [String] {
-        guard let json = try? await APIClient.shared.get("/images", query: ["hash": hash]) else { return [] }
+    static func coverImages(hash: String, albumId: String = "", albumAudioId: String = "") async -> [String] {
+        var query = ["hash": hash, "count": "10"]
+        if !albumId.isEmpty { query["album_id"] = albumId }
+        if !albumAudioId.isEmpty { query["album_audio_id"] = albumAudioId }
+
+        if let json = try? await APIClient.shared.get("/images", query: query) {
+            let parsed = extractCoverImages(from: json)
+            if !parsed.singers.isEmpty { return parsed.singers }
+            if !parsed.albums.isEmpty { return parsed.albums }
+        }
+
+        var audioQuery = ["hash": hash, "count": "10"]
+        if !albumAudioId.isEmpty { audioQuery["album_audio_id"] = albumAudioId }
+        if let json = try? await APIClient.shared.get("/images/audio", query: audioQuery) {
+            let parsed = extractCoverImages(from: json)
+            if !parsed.singers.isEmpty { return parsed.singers }
+            if !parsed.albums.isEmpty { return parsed.albums }
+        }
+        return []
+    }
+
+    private static func extractCoverImages(from json: [String: Any]) -> (singers: [String], albums: [String]) {
         var singerImages: [String] = []
         var albumImages: [String] = []
         var singerSeen = Set<String>()
         var albumSeen = Set<String>()
-        let groups = JSONValue.array(json["data"])
-        for group in groups {
-            let dict = JSONValue.dictionary(group)
-            for author in JSONValue.array(dict["author"]) {
-                appendCoverURLs(JSONValue.dictionary(author)["imgs"], into: &singerImages, seen: &singerSeen)
+        collectCoverGroups(json["data"], singers: &singerImages, singerSeen: &singerSeen, albums: &albumImages, albumSeen: &albumSeen)
+        if singerImages.isEmpty && albumImages.isEmpty {
+            collectCoverGroups(json, singers: &singerImages, singerSeen: &singerSeen, albums: &albumImages, albumSeen: &albumSeen)
+        }
+        return (singerImages, albumImages)
+    }
+
+    private static func collectCoverGroups(
+        _ raw: Any?,
+        singers: inout [String],
+        singerSeen: inout Set<String>,
+        albums: inout [String],
+        albumSeen: inout Set<String>
+    ) {
+        if let array = jsonArray(raw) {
+            for item in array {
+                if let nested = jsonArray(item) {
+                    for author in nested {
+                        appendPortraitImages(JSONValue.dictionary(author)["imgs"], into: &singers, seen: &singerSeen)
+                    }
+                } else {
+                    collectCoverGroups(item, singers: &singers, singerSeen: &singerSeen, albums: &albums, albumSeen: &albumSeen)
+                }
             }
-            for album in JSONValue.array(dict["album"]) {
-                appendCoverURLs(JSONValue.dictionary(album)["imgs"], into: &albumImages, seen: &albumSeen)
+            return
+        }
+
+        let dict = JSONValue.dictionary(raw)
+        guard !dict.isEmpty else { return }
+        if dict["data"] != nil, dict["author"] == nil, dict["album"] == nil, dict["imgs"] == nil {
+            collectCoverGroups(dict["data"], singers: &singers, singerSeen: &singerSeen, albums: &albums, albumSeen: &albumSeen)
+        }
+
+        let authors = jsonArray(dict["author"]) ?? jsonArray(dict["authors"]) ?? []
+        for author in authors {
+            appendPortraitImages(JSONValue.dictionary(author)["imgs"], into: &singers, seen: &singerSeen)
+        }
+        let albumItems = jsonArray(dict["album"]) ?? jsonArray(dict["albums"]) ?? []
+        for album in albumItems {
+            let albumDict = JSONValue.dictionary(album)
+            appendCoverURLs(albumDict["imgs"], into: &albums, seen: &albumSeen)
+            if albums.isEmpty {
+                appendCoverURLs(albumDict["sizable_cover"], into: &albums, seen: &albumSeen)
             }
         }
-        return singerImages.isEmpty ? albumImages : singerImages
+        if authors.isEmpty, dict["imgs"] != nil, dict["author_id"] != nil || dict["author_name"] != nil {
+            appendPortraitImages(dict["imgs"], into: &singers, seen: &singerSeen)
+        }
+    }
+
+    private static func appendPortraitImages(_ raw: Any?, into images: inout [String], seen: inout Set<String>) {
+        let dict = JSONValue.dictionary(raw)
+        if !dict.isEmpty, dict["sizable_portrait"] == nil, dict["sizable_cover"] == nil {
+            var keys = ["4", "5", "3", "2"]
+            for key in dict.keys where !keys.contains(key) {
+                keys.append(key)
+            }
+            var visitedGroup = false
+            for key in keys {
+                guard let value = dict[key] else { continue }
+                visitedGroup = true
+                appendCoverURLs(value, into: &images, seen: &seen)
+            }
+            if visitedGroup { return }
+        }
+        appendCoverURLs(raw, into: &images, seen: &seen)
     }
 
     private static func appendCoverURLs(_ raw: Any?, into images: inout [String], seen: inout Set<String>) {
-        if let array = raw as? [Any] {
+        if let array = jsonArray(raw) {
             for item in array { appendCoverURLs(item, into: &images, seen: &seen) }
             return
         }
@@ -287,9 +362,20 @@ enum MusicAPI {
         }
     }
 
+    private static func jsonArray(_ raw: Any?) -> [Any]? {
+        if let array = raw as? [Any] { return array }
+        if let array = raw as? NSArray { return array.map { $0 } }
+        return nil
+    }
+
     private static func normalizeCoverImageURL(_ raw: String) -> String {
-        guard raw.hasPrefix("http://") || raw.hasPrefix("https://") else { return "" }
-        return raw.replacingOccurrences(of: "{size}", with: "1080")
+        var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.hasPrefix("//") { value = "https:" + value }
+        if value.hasPrefix("http://") {
+            value = "https://" + value.dropFirst("http://".count)
+        }
+        guard value.hasPrefix("https://") else { return "" }
+        return value.replacingOccurrences(of: "{size}", with: "1080")
     }
 
     static func lyrics(hash: String) async throws -> String {

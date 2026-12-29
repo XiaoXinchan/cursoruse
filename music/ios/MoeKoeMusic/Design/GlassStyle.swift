@@ -63,3 +63,43 @@ struct CoverImage: View {
         }
     }
 }
+
+final class PosterImageCache {
+    static let shared = PosterImageCache()
+    private let cache = NSCache<NSString, UIImage>()
+
+    func image(for urlString: String) async -> UIImage? {
+        let key = urlString as NSString
+        if let cached = cache.object(forKey: key) { return cached }
+        guard let url = URL(string: urlString), !urlString.isEmpty else { return nil }
+        guard let (data, response) = try? await URLSession.shared.data(from: url),
+              let http = response as? HTTPURLResponse,
+              (200...299).contains(http.statusCode),
+              let image = UIImage(data: data) else { return nil }
+        cache.setObject(image, forKey: key)
+        return image
+    }
+}
+
+struct PosterBackgroundImage: View {
+    let urlString: String
+    @State private var image: UIImage?
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .top) {
+                Color(red: 22 / 255, green: 22 / 255, blue: 22 / 255)
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
+                        .clipped()
+                }
+            }
+        }
+        .task(id: urlString) {
+            image = await PosterImageCache.shared.image(for: urlString)
+        }
+    }
+}

@@ -18,11 +18,11 @@ struct LyricsScrollView: View {
                                     VStack(spacing: 4) {
                                         Text(line.text)
                                             .font(isActive(line) ? .title3.bold() : .body)
-                                            .foregroundColor(isActive(line) ? Color.accentColor : .primary)
+                                            .foregroundColor(isActive(line) ? Color.accentColor : .white)
                                         if app.settings.lyricsTranslation, !line.translated.isEmpty {
                                             Text(line.translated)
                                                 .font(.subheadline)
-                                                .foregroundColor(.secondary)
+                                                .foregroundColor(.white.opacity(0.7))
                                         }
                                     }
                                     .frame(maxWidth: .infinity)
@@ -63,44 +63,78 @@ struct LyricsScrollView: View {
     }
 }
 
-struct QueueView: View {
+struct QueuePopupView: View {
     @EnvironmentObject private var app: AppModel
-    @Environment(\.dismiss) private var dismiss
+    var onClose: () -> Void
 
     var body: some View {
-        NavigationView {
-            List {
-                ForEach(Array(app.player.queue.enumerated()), id: \.element.id) { index, song in
-                    Button {
-                        app.player.playSong(at: index)
-                    } label: {
-                        HStack {
-                            SongRow(song: song)
-                            if index == app.player.currentIndex {
-                                Image(systemName: "speaker.wave.2.fill").foregroundColor(.accentColor)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("播放列表 (\(app.player.queue.count))")
+                    .font(.headline)
+                Spacer()
+                Button("清空") { app.player.clearQueue() }
+                    .font(.subheadline)
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 12)
+
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(Array(app.player.queue.enumerated()), id: \.element.id) { index, song in
+                            HStack(spacing: 8) {
+                                Button {
+                                    app.player.playSong(at: index)
+                                    onClose()
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(song.name)
+                                            .font(.subheadline.weight(index == app.player.currentIndex ? .bold : .regular))
+                                            .foregroundColor(index == app.player.currentIndex ? Color.accentColor : .primary)
+                                            .lineLimit(1)
+                                        Text(song.artist)
+                                            .font(.caption)
+                                            .foregroundColor(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                .buttonStyle(.plain)
+
+                                if index == app.player.currentIndex {
+                                    Image(systemName: "speaker.wave.2.fill")
+                                        .font(.caption)
+                                        .foregroundColor(.accentColor)
+                                } else {
+                                    Button {
+                                        app.player.remove(at: index)
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.caption)
+                                            .foregroundColor(.secondary)
+                                            .frame(width: 28, height: 28)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("移除")
+                                }
                             }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .id(song.id)
+                            Divider().padding(.leading, 12)
                         }
                     }
                 }
-                .onDelete { offsets in
-                    offsets.sorted(by: >).forEach(app.player.remove)
-                }
-                .onMove(perform: app.player.move)
-            }
-            .navigationTitle("播放列表")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    EditButton()
-                }
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("清空") { app.player.clearQueue() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+                .onAppear {
+                    if let current = app.player.currentSong {
+                        proxy.scrollTo(current.id, anchor: .center)
+                    }
                 }
             }
         }
-        .navigationViewStyle(.stack)
+        .frame(width: 300, height: 360)
+        .moeGlassCard(cornerRadius: 16)
+        .shadow(color: .black.opacity(0.28), radius: 18, y: 8)
     }
 }
