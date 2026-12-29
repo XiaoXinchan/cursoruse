@@ -57,9 +57,12 @@ struct HomeView: View {
                     }
                     .padding(.horizontal)
                 }
-                .padding(.bottom, 120)
+                .padding(.bottom, app.player.currentSong == nil ? 24 : 88)
             }
             .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+            .overlay(alignment: .bottom) {
+                MiniPlayerBar()
+            }
             .navigationTitle("首页")
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {

@@ -88,6 +88,7 @@ struct QueueView: View {
                 .onMove(perform: app.player.move)
             }
             .navigationTitle("播放列表")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     EditButton()

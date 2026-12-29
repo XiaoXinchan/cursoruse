@@ -12,9 +12,9 @@ struct FullPlayerView: View {
                 CoverCarouselBackground(images: carouselImages)
                 LinearGradient(
                     colors: [
-                        Color.black.opacity(0.18),
-                        Color(uiColor: .systemBackground).opacity(0.72),
-                        Color(uiColor: .systemBackground).opacity(0.92)
+                        Color.black.opacity(0.28),
+                        Color(uiColor: .systemBackground).opacity(0.42),
+                        Color(uiColor: .systemBackground).opacity(0.78)
                     ],
                     startPoint: .top,
                     endPoint: .bottom
@@ -77,6 +77,8 @@ struct FullPlayerView: View {
             .sheet(isPresented: $showQueue) {
                 QueueView()
                     .environmentObject(app)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
             }
         }
         .navigationViewStyle(.stack)
@@ -96,13 +98,6 @@ struct FullPlayerView: View {
         HStack(spacing: 18) {
             QualityMenu()
             DownloadSongButton(song: app.player.currentSong)
-            Button {
-                app.settings.lyricsTranslation.toggle()
-            } label: {
-                Image(systemName: app.settings.lyricsTranslation ? "captions.bubble.fill" : "captions.bubble")
-                    .font(.title3)
-            }
-            .accessibilityLabel(app.settings.lyricsTranslation ? "隐藏翻译" : "显示翻译")
             Button {
                 guard let song = app.player.currentSong else { return }
                 Task {

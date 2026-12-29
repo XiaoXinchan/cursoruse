@@ -44,12 +44,6 @@ struct SettingsView: View {
             Section("歌词") {
                 Toggle("显示歌词翻译", isOn: binding(\.lyricsTranslation))
             }
-
-            Section {
-                Text("桌面歌词、托盘、开机启动、代理和自定义接口属于原桌面客户端，未迁入 iOS 版。")
-                    .font(.footnote)
-                    .foregroundColor(.secondary)
-            }
         }
         .navigationTitle("设置")
     }

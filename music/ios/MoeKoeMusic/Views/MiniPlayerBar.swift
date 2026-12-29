@@ -6,19 +6,12 @@ struct MiniPlayerBar: View {
     var body: some View {
         if let song = app.player.currentSong {
             HStack(spacing: 8) {
-                Button {
-                    app.player.showFullPlayer = true
-                } label: {
-                    HStack(spacing: 8) {
-                        CoverImage(urlString: song.coverURL, cornerRadius: 8)
-                            .frame(width: 40, height: 40)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(song.name).font(.subheadline.weight(.semibold)).lineLimit(1)
-                            Text(song.artist).font(.caption).foregroundColor(.secondary).lineLimit(1)
-                        }
-                    }
+                CoverImage(urlString: song.coverURL, cornerRadius: 8)
+                    .frame(width: 40, height: 40)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(song.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(song.artist).font(.caption).foregroundColor(.secondary).lineLimit(1)
                 }
-                .buttonStyle(.plain)
 
                 Spacer(minLength: 4)
 
@@ -49,8 +42,12 @@ struct MiniPlayerBar: View {
             .padding(.vertical, 8)
             .moeGlass(in: Capsule(), tint: Color.accentColor.opacity(0.18))
             .padding(.horizontal, 10)
-            .padding(.bottom, 6)
+            .padding(.bottom, 8)
             .foregroundColor(.primary)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                app.player.showFullPlayer = true
+            }
         }
     }
 }

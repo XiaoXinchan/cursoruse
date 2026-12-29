@@ -241,19 +241,21 @@ enum MusicAPI {
 
     static func coverImages(hash: String) async -> [String] {
         guard let json = try? await APIClient.shared.get("/images", query: ["hash": hash]) else { return [] }
-        var images: [String] = []
-        var seen = Set<String>()
+        var singerImages: [String] = []
+        var albumImages: [String] = []
+        var singerSeen = Set<String>()
+        var albumSeen = Set<String>()
         let groups = JSONValue.array(json["data"])
         for group in groups {
             let dict = JSONValue.dictionary(group)
             for author in JSONValue.array(dict["author"]) {
-                appendCoverURLs(JSONValue.dictionary(author)["imgs"], into: &images, seen: &seen)
+                appendCoverURLs(JSONValue.dictionary(author)["imgs"], into: &singerImages, seen: &singerSeen)
             }
             for album in JSONValue.array(dict["album"]) {
-                appendCoverURLs(JSONValue.dictionary(album)["imgs"], into: &images, seen: &seen)
+                appendCoverURLs(JSONValue.dictionary(album)["imgs"], into: &albumImages, seen: &albumSeen)
             }
         }
-        return images
+        return singerImages.isEmpty ? albumImages : singerImages
     }
 
     private static func appendCoverURLs(_ raw: Any?, into images: inout [String], seen: inout Set<String>) {

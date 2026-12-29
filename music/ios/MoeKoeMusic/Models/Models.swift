@@ -65,7 +65,7 @@ struct PlaylistSummary: Identifiable, Hashable {
 
     static func parse(_ raw: Any) -> PlaylistSummary? {
         let dict = JSONValue.dictionary(raw)
-        let id = JSONValue.firstString(dict, keys: ["global_collection_id", "specialid", "listid", "id"])
+        let id = JSONValue.firstString(dict, keys: ["global_collection_id", "gid", "specialid", "listid", "id"])
         guard !id.isEmpty else { return nil }
         let name = JSONValue.firstString(dict, keys: ["specialname", "name", "listname"])
         let cover = JSONValue.firstString(dict, keys: ["flexible_cover", "img", "pic", "sizable_cover", "imgurl"])
