@@ -12,6 +12,7 @@ struct PlayHistoryView: View {
                 } label: {
                     SongRow(song: item.song, trailing: item.song.durationText)
                 }
+                .buttonStyle(.plain)
             }
             .onDelete(perform: app.history.remove)
         }

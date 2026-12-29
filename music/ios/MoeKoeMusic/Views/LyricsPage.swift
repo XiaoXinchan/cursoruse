@@ -84,23 +84,17 @@ struct QueuePopupView: View {
                     LazyVStack(spacing: 0) {
                         ForEach(Array(app.player.queue.enumerated()), id: \.element.id) { index, song in
                             HStack(spacing: 8) {
-                                Button {
-                                    app.player.playSong(at: index)
-                                    onClose()
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(song.name)
-                                            .font(.subheadline.weight(index == app.player.currentIndex ? .bold : .regular))
-                                            .foregroundColor(index == app.player.currentIndex ? Color.accentColor : .primary)
-                                            .lineLimit(1)
-                                        Text(song.artist)
-                                            .font(.caption)
-                                            .foregroundColor(.secondary)
-                                            .lineLimit(1)
-                                    }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(song.name)
+                                        .font(.subheadline.weight(index == app.player.currentIndex ? .bold : .regular))
+                                        .foregroundColor(index == app.player.currentIndex ? Color.accentColor : .primary)
+                                        .lineLimit(1)
+                                    Text(song.artist)
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                        .lineLimit(1)
                                 }
-                                .buttonStyle(.plain)
+                                .frame(maxWidth: .infinity, alignment: .leading)
 
                                 if index == app.player.currentIndex {
                                     Image(systemName: "speaker.wave.2.fill")
@@ -121,7 +115,18 @@ struct QueuePopupView: View {
                             }
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                app.player.playSong(at: index)
+                                onClose()
+                            }
                             .id(song.id)
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityLabel("\(song.name)，\(song.artist)")
+                            .accessibilityAction {
+                                app.player.playSong(at: index)
+                                onClose()
+                            }
                             Divider().padding(.leading, 12)
                         }
                     }
