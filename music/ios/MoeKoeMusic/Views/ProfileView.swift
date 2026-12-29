@@ -24,6 +24,14 @@ struct ProfileView: View {
                     }
                 }
                 Section {
+                    NavigationLink(destination: PlayHistoryView()) {
+                        HStack {
+                            Label("播放记录", systemImage: "clock")
+                            Spacer()
+                            Text("\(app.history.items.count) 首")
+                                .foregroundColor(.secondary)
+                        }
+                    }
                     NavigationLink(destination: SettingsView()) {
                         Label("设置", systemImage: "gearshape")
                     }

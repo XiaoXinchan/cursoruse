@@ -31,6 +31,7 @@ final class PlaybackController: ObservableObject {
     private weak var session: SessionStore?
     private weak var downloads: DownloadLibrary?
     private weak var settings: SettingsStore?
+    private weak var history: PlayHistoryStore?
     private var seekBeforeScrub: Float = 1
     private var loadGeneration = 0
 
@@ -50,10 +51,11 @@ final class PlaybackController: ObservableObject {
         }
     }
 
-    func attach(session: SessionStore, downloads: DownloadLibrary, settings: SettingsStore) {
+    func attach(session: SessionStore, downloads: DownloadLibrary, settings: SettingsStore, history: PlayHistoryStore) {
         self.session = session
         self.downloads = downloads
         self.settings = settings
+        self.history = history
     }
 
     func play(songs: [Song], startAt index: Int = 0) {
@@ -279,6 +281,7 @@ final class PlaybackController: ObservableObject {
             }
             publishNowPlaying()
             if !keepLyrics {
+                history?.record(song)
                 await loadLyrics(for: song)
                 loadArtwork(for: song)
             }

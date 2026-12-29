@@ -5,6 +5,7 @@ import Foundation
 final class AppModel: ObservableObject {
     let session = SessionStore()
     let downloads = DownloadLibrary()
+    let history = PlayHistoryStore()
     let player = PlaybackController()
     let settings = SettingsStore()
     let network = NetworkAccessMonitor()
@@ -17,9 +18,10 @@ final class AppModel: ObservableObject {
 
     init() {
         APIClient.shared.sessionStore = session
-        player.attach(session: session, downloads: downloads, settings: settings)
+        player.attach(session: session, downloads: downloads, settings: settings, history: history)
         session.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
         downloads.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
+        history.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
         player.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
         settings.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
         network.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
