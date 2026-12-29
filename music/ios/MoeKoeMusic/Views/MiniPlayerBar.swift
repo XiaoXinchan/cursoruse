@@ -40,6 +40,17 @@ struct MiniPlayerBar: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
+            .overlay(alignment: .bottom) {
+                GeometryReader { proxy in
+                    let progress = app.player.duration > 0 ? min(max(app.player.currentTime / app.player.duration, 0), 1) : 0
+                    Capsule()
+                        .fill(Color.accentColor)
+                        .frame(width: proxy.size.width * progress, height: 2)
+                }
+                .frame(height: 2)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 4)
+            }
             .moeGlass(in: Capsule(), tint: Color.accentColor.opacity(0.18))
             .padding(.horizontal, 10)
             .padding(.bottom, 8)

@@ -34,6 +34,15 @@ final class PlaybackController: ObservableObject {
     private weak var history: PlayHistoryStore?
     private var seekBeforeScrub: Float = 1
     private var loadGeneration = 0
+    private var lastSavedProgress: Double = -1
+    private var didRestoreSession = false
+
+    private var sessionURL: URL {
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let root = documents.appendingPathComponent("HM&Music", isDirectory: true)
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        return root.appendingPathComponent("PlaybackSession.json")
+    }
 
     var currentSong: Song? {
         guard queue.indices.contains(currentIndex) else { return nil }
@@ -56,12 +65,54 @@ final class PlaybackController: ObservableObject {
         self.downloads = downloads
         self.settings = settings
         self.history = history
+        restoreLastSession()
+    }
+
+    func restoreLastSession() {
+        guard !didRestoreSession, queue.isEmpty else { return }
+        didRestoreSession = true
+        guard let data = try? Data(contentsOf: sessionURL),
+              let snapshot = try? JSONDecoder().decode(PlaybackSnapshot.self, from: data),
+              snapshot.songs.indices.contains(snapshot.currentIndex) else { return }
+        queue = snapshot.songs
+        currentIndex = snapshot.currentIndex
+        currentTime = max(snapshot.currentTime, 0)
+        duration = max(snapshot.duration, Double(snapshot.songs[snapshot.currentIndex].durationMs) / 1000)
+        coverCarouselImages = snapshot.songs[snapshot.currentIndex].coverURL.isEmpty ? [] : [snapshot.songs[snapshot.currentIndex].coverURL]
+        lyricsMessage = "正在获取歌词…"
+        publishNowPlaying()
+        Task { await loadCurrent(autoplay: false, preserveTime: currentTime, keepLyrics: false, recordHistory: false) }
+    }
+
+    func reloadRestoredSongIfNeeded() {
+        guard currentSong != nil, player.currentItem == nil else { return }
+        Task { await loadCurrent(autoplay: false, preserveTime: currentTime, keepLyrics: lyrics.isEmpty ? false : true, recordHistory: false) }
+    }
+
+    func saveSession() {
+        guard let song = currentSong else {
+            try? FileManager.default.removeItem(at: sessionURL)
+            return
+        }
+        let snapshot = PlaybackSnapshot(
+            songs: queue,
+            currentIndex: currentIndex,
+            currentTime: currentTime,
+            duration: duration > 0 ? duration : Double(song.durationMs) / 1000
+        )
+        if let data = try? JSONEncoder().encode(snapshot) {
+            try? data.write(to: sessionURL, options: .atomic)
+        }
+        lastSavedProgress = currentTime
     }
 
     func play(songs: [Song], startAt index: Int = 0) {
         guard !songs.isEmpty else { return }
         queue = songs
         currentIndex = min(max(index, 0), songs.count - 1)
+        currentTime = 0
+        duration = Double(songs[currentIndex].durationMs) / 1000
+        saveSession()
         Task { await loadCurrent(autoplay: true) }
     }
 
@@ -85,6 +136,7 @@ final class PlaybackController: ObservableObject {
         if isPlaying {
             player.pause()
             isPlaying = false
+            saveSession()
         } else {
             if player.currentItem == nil {
                 Task { await loadCurrent(autoplay: true) }
@@ -108,6 +160,8 @@ final class PlaybackController: ObservableObject {
         default:
             currentIndex = currentIndex == 0 ? queue.count - 1 : currentIndex - 1
         }
+        currentTime = 0
+        saveSession()
         Task { await loadCurrent(autoplay: true) }
     }
 
@@ -128,15 +182,21 @@ final class PlaybackController: ObservableObject {
         } else {
             player.pause()
             isPlaying = false
+            saveSession()
             publishNowPlaying()
             return
         }
+        currentTime = 0
+        saveSession()
         Task { await loadCurrent(autoplay: true) }
     }
 
     func playSong(at index: Int) {
         guard queue.indices.contains(index) else { return }
         currentIndex = index
+        currentTime = 0
+        duration = Double(queue[index].durationMs) / 1000
+        saveSession()
         Task { await loadCurrent(autoplay: true) }
     }
 
@@ -151,6 +211,7 @@ final class PlaybackController: ObservableObject {
             lyrics = []
             resetQualityState()
             coverCarouselImages = []
+            saveSession()
             publishNowPlaying()
             return
         }
@@ -180,6 +241,7 @@ final class PlaybackController: ObservableObject {
         duration = 0
         resetQualityState()
         coverCarouselImages = []
+        saveSession()
         publishNowPlaying()
     }
 
@@ -218,13 +280,15 @@ final class PlaybackController: ObservableObject {
     func endScrub() {
         isSeeking = false
         seek(to: currentTime)
+        saveSession()
     }
 
     private func loadCurrent(
         autoplay: Bool,
         preserveTime: Double? = nil,
         qualityOverride: String? = nil,
-        keepLyrics: Bool = false
+        keepLyrics: Bool = false,
+        recordHistory: Bool = true
     ) async {
         guard let song = currentSong else { return }
         loadGeneration += 1
@@ -242,13 +306,13 @@ final class PlaybackController: ObservableObject {
             playingLocalFile = false
             coverCarouselImages = song.coverURL.isEmpty ? [] : [song.coverURL]
             Task { await loadCoverCarousel(for: song, generation: generation) }
-        } else {
+        } else if qualityOverride != nil {
             isSwitchingQuality = true
         }
 
         do {
             let item: AVPlayerItem
-            if let local = downloads?.localAudioURL(for: song.hash), preserveTime == nil || playingLocalFile {
+            if qualityOverride == nil, let local = downloads?.localAudioURL(for: song.hash) {
                 item = AVPlayerItem(url: local)
                 playingLocalFile = true
                 qualityOptions = []
@@ -270,8 +334,11 @@ final class PlaybackController: ObservableObject {
             guard generation == loadGeneration else { return }
             player.replaceCurrentItem(with: item)
             if let preserveTime {
-                seek(to: preserveTime)
+                isSeeking = true
+                await seekWhenReady(preserveTime, generation: generation)
+                isSeeking = false
             }
+            guard generation == loadGeneration else { return }
             if autoplay {
                 player.play()
                 isPlaying = true
@@ -280,8 +347,11 @@ final class PlaybackController: ObservableObject {
                 isPlaying = false
             }
             publishNowPlaying()
-            if !keepLyrics {
+            saveSession()
+            if recordHistory {
                 history?.record(song)
+            }
+            if !keepLyrics {
                 await loadLyrics(for: song)
                 loadArtwork(for: song)
             }
@@ -289,6 +359,7 @@ final class PlaybackController: ObservableObject {
             guard generation == loadGeneration else { return }
             errorMessage = error.localizedDescription
             isPlaying = false
+            saveSession()
             if !keepLyrics {
                 lyricsMessage = "暂无歌词"
             }
@@ -296,6 +367,19 @@ final class PlaybackController: ObservableObject {
         if generation == loadGeneration {
             isSwitchingQuality = false
         }
+    }
+
+    private func seekWhenReady(_ time: Double, generation: Int) async {
+        for _ in 0..<40 {
+            guard generation == loadGeneration else { return }
+            if player.currentItem?.status == .readyToPlay {
+                seek(to: time)
+                return
+            }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        guard generation == loadGeneration else { return }
+        seek(to: time)
     }
 
     private func resetQualityState() {
@@ -372,6 +456,9 @@ final class PlaybackController: ObservableObject {
                     self.duration = itemDuration
                 }
                 self.publishNowPlaying()
+                if abs(self.currentTime - self.lastSavedProgress) >= 2 {
+                    self.saveSession()
+                }
             }
         }
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main) { [weak self] _ in

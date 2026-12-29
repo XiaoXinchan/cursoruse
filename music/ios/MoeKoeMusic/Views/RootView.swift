@@ -42,6 +42,8 @@ struct RootView: View {
         .onChange(of: scenePhase) { phase in
             if phase == .active {
                 Task { await app.handleBecameActive() }
+            } else {
+                app.player.saveSession()
             }
         }
     }

@@ -58,6 +58,7 @@ final class AppModel: ObservableObject {
 
     private func handleNetworkReady() async {
         await bootstrap()
+        player.reloadRestoredSongIfNeeded()
         contentReloadID += 1
     }
 }

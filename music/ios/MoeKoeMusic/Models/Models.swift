@@ -170,6 +170,13 @@ enum PlaybackMode: String, CaseIterable, Codable {
     }
 }
 
+struct PlaybackSnapshot: Codable {
+    var songs: [Song]
+    var currentIndex: Int
+    var currentTime: Double
+    var duration: Double
+}
+
 struct LyricLine: Identifiable, Hashable {
     var id: Int
     var startMs: Int

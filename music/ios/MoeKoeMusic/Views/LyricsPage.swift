@@ -83,50 +83,53 @@ struct QueuePopupView: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(Array(app.player.queue.enumerated()), id: \.element.id) { index, song in
-                            HStack(spacing: 8) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(song.name)
-                                        .font(.subheadline.weight(index == app.player.currentIndex ? .bold : .regular))
-                                        .foregroundColor(index == app.player.currentIndex ? Color.accentColor : .primary)
-                                        .lineLimit(1)
-                                    Text(song.artist)
-                                        .font(.caption)
-                                        .foregroundColor(.secondary)
-                                        .lineLimit(1)
+                            HStack(spacing: 0) {
+                                Button {
+                                    app.player.playSong(at: index)
+                                    onClose()
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(song.name)
+                                                .font(.subheadline.weight(index == app.player.currentIndex ? .bold : .regular))
+                                                .foregroundColor(index == app.player.currentIndex ? Color.accentColor : .primary)
+                                                .lineLimit(1)
+                                            Text(song.artist)
+                                                .font(.caption)
+                                                .foregroundColor(.secondary)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer(minLength: 8)
+                                        if index == app.player.currentIndex {
+                                            Image(systemName: "speaker.wave.2.fill")
+                                                .font(.caption)
+                                                .foregroundColor(.accentColor)
+                                        }
+                                    }
+                                    .padding(.leading, 12)
+                                    .padding(.trailing, index == app.player.currentIndex ? 12 : 4)
+                                    .padding(.vertical, 8)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
                                 }
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("播放 \(song.name)")
 
-                                if index == app.player.currentIndex {
-                                    Image(systemName: "speaker.wave.2.fill")
-                                        .font(.caption)
-                                        .foregroundColor(.accentColor)
-                                } else {
+                                if index != app.player.currentIndex {
                                     Button {
                                         app.player.remove(at: index)
                                     } label: {
                                         Image(systemName: "xmark")
                                             .font(.caption)
                                             .foregroundColor(.secondary)
-                                            .frame(width: 28, height: 28)
+                                            .frame(width: 36, height: 36)
+                                            .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
                                     .accessibilityLabel("移除")
                                 }
                             }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                app.player.playSong(at: index)
-                                onClose()
-                            }
                             .id(song.id)
-                            .accessibilityAddTraits(.isButton)
-                            .accessibilityLabel("\(song.name)，\(song.artist)")
-                            .accessibilityAction {
-                                app.player.playSong(at: index)
-                                onClose()
-                            }
                             Divider().padding(.leading, 12)
                         }
                     }
