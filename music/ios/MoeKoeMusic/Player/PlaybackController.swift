@@ -109,7 +109,7 @@ final class PlaybackController: ObservableObject {
 
     func retryCurrent() {
         guard currentSong != nil else { return }
-        Task { await loadCurrent(autoplay: true, keepLyrics: true, recordHistory: false) }
+        Task { await loadCurrent(autoplay: true, keepLyrics: true, recordHistory: true) }
     }
 
     func play(songs: [Song], startAt index: Int = 0) {
