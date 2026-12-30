@@ -32,6 +32,7 @@ final class PlaybackController: ObservableObject {
     private weak var downloads: DownloadLibrary?
     private weak var settings: SettingsStore?
     private weak var history: PlayHistoryStore?
+    var onAuthRequired: (() -> Void)?
     private var seekBeforeScrub: Float = 1
     private var loadGeneration = 0
     private var lastSavedProgress: Double = -1
@@ -104,6 +105,11 @@ final class PlaybackController: ObservableObject {
             try? data.write(to: sessionURL, options: .atomic)
         }
         lastSavedProgress = currentTime
+    }
+
+    func retryCurrent() {
+        guard currentSong != nil else { return }
+        Task { await loadCurrent(autoplay: true, keepLyrics: true, recordHistory: false) }
     }
 
     func play(songs: [Song], startAt index: Int = 0) {
@@ -363,6 +369,12 @@ final class PlaybackController: ObservableObject {
             if !keepLyrics {
                 lyricsMessage = "暂无歌词"
             }
+            if shouldRequestLogin(for: error) {
+                if session?.isAuthenticated == true {
+                    session?.logout()
+                }
+                onAuthRequired?()
+            }
         }
         if generation == loadGeneration {
             isSwitchingQuality = false
@@ -589,5 +601,18 @@ final class PlaybackController: ObservableObject {
         default:
             break
         }
+    }
+
+    private func shouldRequestLogin(for error: Error) -> Bool {
+        if case APIError.authRequired = error { return true }
+        guard session?.isAuthenticated != true else { return false }
+        let message = error.localizedDescription
+        return message.contains("登录")
+            || message.contains("登陆")
+            || message.contains("鉴权")
+            || message.contains("会员")
+            || message.contains("VIP")
+            || message.contains("付费")
+            || message.contains("权限")
     }
 }

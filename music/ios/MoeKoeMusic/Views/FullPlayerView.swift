@@ -87,6 +87,12 @@ struct FullPlayerView: View {
         }
         .preferredColorScheme(.dark)
         .tint(app.settings.themeColor.color)
+        .fullScreenCover(isPresented: $app.showLogin) {
+            NavigationView {
+                LoginView(isModal: true)
+            }
+            .environmentObject(app)
+        }
         .onAppear {
             app.player.refreshCoverCarousel()
         }

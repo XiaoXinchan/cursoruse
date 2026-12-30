@@ -1,10 +1,36 @@
 import Foundation
 
+struct LoginAccount: Identifiable, Hashable {
+    var userid: String
+    var nickname: String
+    var pic: String
+    var grade: Int
+
+    var id: String { userid }
+
+    static func list(from json: [String: Any]) -> [LoginAccount] {
+        let data = JSONValue.dictionary(json["data"])
+        return JSONValue.array(data["info_list"]).compactMap { raw in
+            let dict = JSONValue.dictionary(raw)
+            let userid = JSONValue.firstString(dict, keys: ["userid", "userId", "uid"])
+            guard !userid.isEmpty else { return nil }
+            return LoginAccount(
+                userid: userid,
+                nickname: JSONValue.firstString(dict, keys: ["nickname", "username", "user_name"]),
+                pic: CoverURL.make(JSONValue.firstString(dict, keys: ["pic", "avatar", "photo"])),
+                grade: JSONValue.int(dict["p_grade"] ?? dict["grade"])
+            )
+        }
+    }
+}
+
 enum APIError: LocalizedError {
     case invalidURL
     case badResponse
     case server(String)
     case unreachable
+    case authRequired(String)
+    case multipleAccounts([LoginAccount])
 
     var errorDescription: String? {
         switch self {
@@ -12,7 +38,38 @@ enum APIError: LocalizedError {
         case .badResponse: return "服务器返回无法解析"
         case .server(let message): return message
         case .unreachable: return "无法连接音乐服务，请确认当前网络可访问 IPv6 后端"
+        case .authRequired(let message): return message
+        case .multipleAccounts: return "该手机绑定多个账号，请选择要登录的账号"
         }
+    }
+
+    static func failureMessage(from json: [String: Any], httpStatus: Int) -> String {
+        if JSONValue.int(json["error_code"] ?? json["errcode"]) == 20028 || !JSONValue.string(json["ssaCode"]).isEmpty {
+            return "需要完成安全验证后再试"
+        }
+        if let data = json["data"] as? String, !data.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return data
+        }
+        let nested = JSONValue.dictionary(json["data"])
+        for key in ["errmsg", "error", "msg", "message", "error_msg"] {
+            let value = JSONValue.string(nested[key]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !value.isEmpty { return value }
+        }
+        for key in ["error", "error_msg", "msg", "message"] {
+            let value = JSONValue.string(json[key]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !value.isEmpty { return value }
+        }
+        let code = JSONValue.int(json["error_code"] ?? json["errcode"])
+        if code != 0 { return "请求失败（\(code)）" }
+        return "请求失败（\(httpStatus)）"
+    }
+
+    static func requiresLogin(_ json: [String: Any]) -> Bool {
+        if JSONValue.int(json["status"]) == 2 { return true }
+        let code = JSONValue.int(json["error_code"] ?? json["errcode"])
+        if code == 20017 || code == 20018 { return true }
+        let message = failureMessage(from: json, httpStatus: 0)
+        return message.contains("登录") || message.contains("登陆") || message.contains("鉴权")
     }
 }
 
@@ -54,8 +111,15 @@ final class APIClient {
             guard let http = response as? HTTPURLResponse else { throw APIError.badResponse }
             let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
             if !(200...299).contains(http.statusCode) {
-                let message = JSONValue.string(json["error"]).isEmpty ? JSONValue.string(json["data"]) : JSONValue.string(json["error"])
-                throw APIError.server(message.isEmpty ? "请求失败（\(http.statusCode)）" : message)
+                let accounts = LoginAccount.list(from: json)
+                if !accounts.isEmpty {
+                    throw APIError.multipleAccounts(accounts)
+                }
+                let message = APIError.failureMessage(from: json, httpStatus: http.statusCode)
+                if APIError.requiresLogin(json) {
+                    throw APIError.authRequired(message)
+                }
+                throw APIError.server(message)
             }
             return json
         } catch let error as APIError {
@@ -190,8 +254,11 @@ enum MusicAPI {
         }
         let json = try await APIClient.shared.get("/song/url", query: query)
         if json["status"] != nil, JSONValue.int(json["status"]) != 1 {
-            let message = JSONValue.string(json["error"])
-            throw APIError.server(message.isEmpty ? "这首歌暂时无法播放" : message)
+            let message = APIError.failureMessage(from: json, httpStatus: 200)
+            if APIError.requiresLogin(json) {
+                throw APIError.authRequired(message.contains("请求失败") ? "登录失效，请重新登录" : message)
+            }
+            throw APIError.server(message.contains("请求失败") ? "这首歌暂时无法播放" : message)
         }
         let urlString: String
         if let urls = json["url"] as? [String], let first = urls.first, !first.isEmpty {
