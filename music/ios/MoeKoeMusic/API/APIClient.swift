@@ -65,11 +65,14 @@ enum APIError: LocalizedError {
     }
 
     static func requiresLogin(_ json: [String: Any]) -> Bool {
-        if JSONValue.int(json["status"]) == 2 { return true }
         let code = JSONValue.int(json["error_code"] ?? json["errcode"])
         if code == 20017 || code == 20018 { return true }
         let message = failureMessage(from: json, httpStatus: 0)
         return message.contains("登录") || message.contains("登陆") || message.contains("鉴权")
+    }
+
+    static func isPrivilegeDenied(_ json: [String: Any]) -> Bool {
+        JSONValue.int(json["status"]) == 2
     }
 }
 
@@ -86,14 +89,19 @@ final class APIClient {
         config.timeoutIntervalForRequest = 20
         config.timeoutIntervalForResource = 60
         config.waitsForConnectivity = true
-        config.httpCookieStorage = nil
-        config.httpShouldSetCookies = false
+        config.httpCookieStorage = HTTPCookieStorage.shared
+        config.httpShouldSetCookies = true
+        config.httpCookieAcceptPolicy = .always
         config.urlCache = nil
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         session = URLSession(configuration: config)
     }
 
     func get(_ path: String, query: [String: String] = [:]) async throws -> [String: Any] {
+        try await getPayload(path, query: query).json
+    }
+
+    func getPayload(_ path: String, query: [String: String] = [:]) async throws -> (json: [String: Any], cookies: [String: String]) {
         var cleaned = path
         if !cleaned.hasPrefix("/") { cleaned = "/" + cleaned }
         guard var components = URLComponents(string: Self.baseURL.absoluteString + cleaned) else {
@@ -107,14 +115,13 @@ final class APIClient {
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if let header = await MainActor.run(body: { sessionStore?.authorizationHeader() }) {
-            request.setValue(header, forHTTPHeaderField: "Authorization")
-        }
+        await applyCredentials(to: &request)
 
         do {
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else { throw APIError.badResponse }
             let json = Self.jsonObject(from: data)
+            let cookies = Self.cookieValues(from: http, url: url)
             if !(200...299).contains(http.statusCode) {
                 let accounts = LoginAccount.list(from: json)
                 if !accounts.isEmpty {
@@ -126,7 +133,7 @@ final class APIClient {
                 }
                 throw APIError.server(message)
             }
-            return json
+            return (json, cookies)
         } catch let error as APIError {
             throw error
         } catch {
@@ -202,9 +209,7 @@ final class APIClient {
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if let header = await MainActor.run(body: { sessionStore?.authorizationHeader() }) {
-            request.setValue(header, forHTTPHeaderField: "Authorization")
-        }
+        await applyCredentials(to: &request)
 
         do {
             let (data, response) = try await session.data(for: request)
@@ -251,13 +256,23 @@ final class APIClient {
             values[cookie.name] = cookie.value
         }
         let raw = fields.first { $0.key.lowercased() == "set-cookie" }?.value ?? ""
-        for name in ["dfid", "KUGOU_API_MID", "KUGOU_API_GUID", "KUGOU_API_DEV", "KUGOU_API_MAC"] where values[name] == nil {
+        for name in ["dfid", "KUGOU_API_MID", "KUGOU_API_GUID", "KUGOU_API_DEV", "KUGOU_API_MAC", "token", "userid", "t1", "vip_token", "vip_type"] where values[name] == nil {
             guard let range = raw.range(of: "\(name)=") else { continue }
             let rest = raw[range.upperBound...]
             let value = rest.prefix { $0 != ";" && $0 != "," && $0 != "\n" }
             if !value.isEmpty { values[name] = String(value) }
         }
         return values
+    }
+
+    private func applyCredentials(to request: inout URLRequest) async {
+        let headers = await MainActor.run { sessionStore?.credentialHeaders() }
+        if let authorization = headers?.authorization {
+            request.setValue(authorization, forHTTPHeaderField: "Authorization")
+        }
+        if let cookie = headers?.cookie {
+            request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        }
     }
 
     private static func validDeviceValue(_ raw: String) -> String? {
@@ -377,6 +392,9 @@ enum MusicAPI {
                 lastError = error
             }
         }
+        if let preview = try? await requestSongURL(hash: hash, quality: nil, authenticated: false) {
+            return (preview.url, preview.ext, "", options)
+        }
         throw lastError
     }
 
@@ -391,6 +409,9 @@ enum MusicAPI {
         let json = try await APIClient.shared.get("/song/url", query: query)
         if json["status"] != nil, JSONValue.int(json["status"]) != 1 {
             let message = APIError.failureMessage(from: json, httpStatus: 200)
+            if APIError.isPrivilegeDenied(json) {
+                throw APIError.server("这首歌暂时无法播放")
+            }
             if APIError.requiresLogin(json) {
                 throw APIError.authRequired(message.contains("请求失败") ? "登录失效，请重新登录" : message)
             }

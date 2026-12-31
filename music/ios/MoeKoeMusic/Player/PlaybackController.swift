@@ -370,7 +370,7 @@ final class PlaybackController: ObservableObject {
                 lyricsMessage = "暂无歌词"
             }
             if shouldRequestLogin(for: error) {
-                if session?.isAuthenticated == true {
+                if session?.isAuthenticated == true, case APIError.authRequired = error {
                     session?.logout()
                 }
                 onAuthRequired?()

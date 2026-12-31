@@ -129,6 +129,29 @@ struct UserProfile: Codable, Hashable {
     var t1: String
     var nickname: String
     var pic: String
+    var vipToken: String = ""
+    var vipType: String = ""
+
+    init(userid: String, token: String, t1: String, nickname: String, pic: String, vipToken: String = "", vipType: String = "") {
+        self.userid = userid
+        self.token = token
+        self.t1 = t1
+        self.nickname = nickname
+        self.pic = pic
+        self.vipToken = vipToken
+        self.vipType = vipType
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        userid = try container.decode(String.self, forKey: .userid)
+        token = try container.decode(String.self, forKey: .token)
+        t1 = try container.decode(String.self, forKey: .t1)
+        nickname = try container.decode(String.self, forKey: .nickname)
+        pic = try container.decode(String.self, forKey: .pic)
+        vipToken = try container.decodeIfPresent(String.self, forKey: .vipToken) ?? ""
+        vipType = try container.decodeIfPresent(String.self, forKey: .vipType) ?? ""
+    }
 }
 
 struct DeviceProfile: Codable, Hashable {
