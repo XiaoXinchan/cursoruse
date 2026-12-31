@@ -101,6 +101,34 @@ final class APIClient {
         try await getPayload(path, query: query).json
     }
 
+    /// 业务失败也会带回 JSON，例如签到接口用 HTTP 502 返回 error_code。
+    func getJSON(_ path: String, query: [String: String] = [:]) async throws -> [String: Any] {
+        var cleaned = path
+        if !cleaned.hasPrefix("/") { cleaned = "/" + cleaned }
+        guard var components = URLComponents(string: Self.baseURL.absoluteString + cleaned) else {
+            throw APIError.invalidURL
+        }
+        if !query.isEmpty {
+            components.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
+        }
+        guard let url = components.url else { throw APIError.invalidURL }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        await applyCredentials(to: &request)
+
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard response is HTTPURLResponse else { throw APIError.badResponse }
+            return Self.jsonObject(from: data)
+        } catch let error as APIError {
+            throw error
+        } catch {
+            throw APIError.unreachable
+        }
+    }
+
     func getPayload(_ path: String, query: [String: String] = [:]) async throws -> (json: [String: Any], cookies: [String: String]) {
         var cleaned = path
         if !cleaned.hasPrefix("/") { cleaned = "/" + cleaned }
@@ -651,4 +679,95 @@ enum MusicAPI {
         if content.isEmpty { throw APIError.server("暂无歌词") }
         return content
     }
+
+    static func claimDailyVIP() async -> VIPClaimResult {
+        let day = todayKey()
+        do {
+            let json = try await APIClient.shared.getJSON("/youth/day/vip", query: ["receive_day": day])
+            let code = JSONValue.int(json["error_code"] ?? json["errcode"])
+            if JSONValue.int(json["status"]) == 1 {
+                return VIPClaimResult(message: "签到成功，获得 1 天畅听 VIP", alreadyDone: false, canUpgrade: true)
+            }
+            if code == 131001 {
+                return VIPClaimResult(message: "你今天已经签到过了", alreadyDone: true, canUpgrade: true)
+            }
+            if code == 20028 {
+                return VIPClaimResult(message: "当前账号存在风控，请前往手机酷狗领取", alreadyDone: true, canUpgrade: false)
+            }
+            if code == 20017 || code == 20018 || code == 51002 {
+                return VIPClaimResult(message: "登录失效，请重新登录后再领取", alreadyDone: false, canUpgrade: false)
+            }
+            let message = JSONValue.firstString(json, keys: ["error_msg", "errmsg", "msg", "message"])
+            if !message.isEmpty {
+                return VIPClaimResult(message: message, alreadyDone: false, canUpgrade: false)
+            }
+            return VIPClaimResult(message: code == 0 ? "签到失败，请稍后重试" : "签到失败（\(code)）", alreadyDone: false, canUpgrade: false)
+        } catch {
+            return VIPClaimResult(message: error.localizedDescription, alreadyDone: false, canUpgrade: false)
+        }
+    }
+
+    static func upgradeDailyVIP(userid: String) async -> VIPClaimResult {
+        do {
+            let json = try await APIClient.shared.getJSON("/youth/day/vip/upgrade", query: ["userid": userid])
+            let code = JSONValue.int(json["error_code"] ?? json["errcode"])
+            if JSONValue.int(json["status"]) == 1 {
+                return VIPClaimResult(message: "升级成功，获得 1 天概念版 VIP", alreadyDone: false, canUpgrade: false)
+            }
+            if code == 131001 {
+                return VIPClaimResult(message: "你今天已经签到过了", alreadyDone: true, canUpgrade: false)
+            }
+            if code == 20028 {
+                return VIPClaimResult(message: "当前账号存在风控，请前往手机酷狗领取", alreadyDone: true, canUpgrade: false)
+            }
+            let message = JSONValue.firstString(json, keys: ["error_msg", "errmsg", "msg", "message"])
+            return VIPClaimResult(message: message.isEmpty ? "升级失败，一天仅限一次" : message, alreadyDone: true, canUpgrade: false)
+        } catch {
+            return VIPClaimResult(message: error.localizedDescription, alreadyDone: false, canUpgrade: false)
+        }
+    }
+
+    static func refreshVIPStatus() async -> (nickname: String, pic: String, vip: (isVip: Bool, label: String)?)? {
+        async let detailTask = APIClient.shared.getJSON("/user/detail")
+        async let vipTask = APIClient.shared.getJSON("/user/vip/detail")
+        let detail = try? await detailTask
+        let vip = try? await vipTask
+        guard detail != nil || vip != nil else { return nil }
+
+        let data = JSONValue.dictionary(detail?["data"])
+        let nickname = JSONValue.firstString(data, keys: ["nickname", "username"])
+        let pic = CoverURL.make(JSONValue.firstString(data, keys: ["pic", "avatar"]))
+
+        var vipState: (isVip: Bool, label: String)?
+        if let vip, JSONValue.int(vip["status"]) == 1 {
+            var isVip = false
+            var vipLabel = ""
+            let records = JSONValue.array(JSONValue.dictionary(vip["data"])["busi_vip"])
+            for item in records {
+                let record = JSONValue.dictionary(item)
+                if JSONValue.int(record["is_vip"]) == 1 {
+                    isVip = true
+                    vipLabel = JSONValue.string(record["product_type"]).lowercased() == "svip" ? "SVIP" : "VIP"
+                    break
+                }
+            }
+            vipState = (isVip, isVip ? (vipLabel.isEmpty ? "VIP" : vipLabel) : "")
+        }
+        return (nickname, pic, vipState)
+    }
+
+    private static func todayKey() -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone.current
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: Date())
+    }
+}
+
+struct VIPClaimResult {
+    var message: String
+    var alreadyDone: Bool
+    var canUpgrade: Bool
 }

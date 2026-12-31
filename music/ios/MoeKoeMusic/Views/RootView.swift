@@ -47,6 +47,7 @@ struct RootView: View {
         }
         .task {
             await app.bootstrap()
+            await app.claimVIP(manual: false)
         }
         .onChange(of: scenePhase) { phase in
             if phase == .active {

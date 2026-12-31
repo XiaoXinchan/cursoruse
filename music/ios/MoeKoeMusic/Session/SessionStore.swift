@@ -31,6 +31,15 @@ final class SessionStore: ObservableObject {
         }
     }
 
+    func updateProfile(nickname: String? = nil, pic: String? = nil, isVip: Bool? = nil, vipLabel: String? = nil) {
+        guard var current = user else { return }
+        if let nickname, !nickname.isEmpty { current.nickname = nickname }
+        if let pic, !pic.isEmpty { current.pic = pic }
+        if let isVip { current.isVip = isVip }
+        if let vipLabel { current.vipLabel = vipLabel }
+        saveUser(current)
+    }
+
     func saveDevice(_ profile: DeviceProfile) {
         device = profile
         if let data = try? JSONEncoder().encode(profile) {

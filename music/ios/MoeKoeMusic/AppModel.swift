@@ -15,6 +15,9 @@ final class AppModel: ObservableObject {
     @Published var contentReloadID = 0
     @Published var showLogin = false
     @Published var retryPlaybackAfterLogin = false
+    @Published var claimingVIP = false
+    @Published var vipMessage = ""
+    private var vipClaimInFlight = false
 
     private var cancellables = Set<AnyCancellable>()
 
@@ -54,6 +57,50 @@ final class AppModel: ObservableObject {
         player.retryCurrent()
     }
 
+    func claimVIP(manual: Bool) async {
+        guard session.isAuthenticated else {
+            if manual { vipMessage = "请先登录后再领取 VIP" }
+            return
+        }
+        if vipClaimInFlight { return }
+        vipClaimInFlight = true
+        claimingVIP = true
+        defer {
+            vipClaimInFlight = false
+            claimingVIP = false
+        }
+
+        await APIClient.shared.registerDeviceIfNeeded()
+        let signed = await MusicAPI.claimDailyVIP()
+        var message = signed.message
+        if signed.canUpgrade, let userid = session.user?.userid, !userid.isEmpty {
+            let upgraded = await MusicAPI.upgradeDailyVIP(userid: userid)
+            if !upgraded.message.isEmpty, upgraded.message != signed.message {
+                message = upgraded.alreadyDone && signed.alreadyDone ? signed.message : upgraded.message
+            }
+            if upgraded.message.contains("升级成功") {
+                message = upgraded.message
+            }
+        }
+        await refreshAccountProfile()
+        if manual {
+            vipMessage = message
+        } else if message.contains("成功") {
+            vipMessage = message
+        }
+    }
+
+    func refreshAccountProfile() async {
+        guard session.isAuthenticated else { return }
+        guard let profile = await MusicAPI.refreshVIPStatus() else { return }
+        session.updateProfile(
+            nickname: profile.nickname,
+            pic: profile.pic,
+            isVip: profile.vip?.isVip,
+            vipLabel: profile.vip?.label
+        )
+    }
+
     func bootstrap() async {
         await APIClient.shared.registerDeviceIfNeeded()
         bootMessage = ""
@@ -73,5 +120,6 @@ final class AppModel: ObservableObject {
         await bootstrap()
         player.reloadRestoredSongIfNeeded()
         contentReloadID += 1
+        await claimVIP(manual: false)
     }
 }

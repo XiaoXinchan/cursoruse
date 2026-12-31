@@ -131,8 +131,10 @@ struct UserProfile: Codable, Hashable {
     var pic: String
     var vipToken: String = ""
     var vipType: String = ""
+    var isVip: Bool = false
+    var vipLabel: String = ""
 
-    init(userid: String, token: String, t1: String, nickname: String, pic: String, vipToken: String = "", vipType: String = "") {
+    init(userid: String, token: String, t1: String, nickname: String, pic: String, vipToken: String = "", vipType: String = "", isVip: Bool = false, vipLabel: String = "") {
         self.userid = userid
         self.token = token
         self.t1 = t1
@@ -140,6 +142,8 @@ struct UserProfile: Codable, Hashable {
         self.pic = pic
         self.vipToken = vipToken
         self.vipType = vipType
+        self.isVip = isVip
+        self.vipLabel = vipLabel
     }
 
     init(from decoder: Decoder) throws {
@@ -151,6 +155,8 @@ struct UserProfile: Codable, Hashable {
         pic = try container.decode(String.self, forKey: .pic)
         vipToken = try container.decodeIfPresent(String.self, forKey: .vipToken) ?? ""
         vipType = try container.decodeIfPresent(String.self, forKey: .vipType) ?? ""
+        isVip = try container.decodeIfPresent(Bool.self, forKey: .isVip) ?? false
+        vipLabel = try container.decodeIfPresent(String.self, forKey: .vipLabel) ?? ""
     }
 }
 
