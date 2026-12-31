@@ -41,14 +41,28 @@ final class SessionStore: ObservableObject {
     func logout() {
         user = nil
         defaults.removeObject(forKey: userKey)
+        clearLoginCookies()
     }
 
     func authorizationHeader() -> String? {
+        let parts = credentialParts()
+        return parts.isEmpty ? nil : parts.joined(separator: ";")
+    }
+
+    func credentialHeaders() -> (authorization: String?, cookie: String?) {
+        let parts = credentialParts()
+        guard !parts.isEmpty else { return (nil, nil) }
+        return (parts.joined(separator: ";"), parts.joined(separator: "; "))
+    }
+
+    private func credentialParts() -> [String] {
         var parts: [String] = []
         if let user {
             if !user.token.isEmpty { parts.append("token=\(user.token)") }
             if !user.userid.isEmpty { parts.append("userid=\(user.userid)") }
             if !user.t1.isEmpty { parts.append("t1=\(user.t1)") }
+            if !user.vipToken.isEmpty { parts.append("vip_token=\(user.vipToken)") }
+            if !user.vipType.isEmpty { parts.append("vip_type=\(user.vipType)") }
         }
         if let device {
             if !device.dfid.isEmpty { parts.append("dfid=\(device.dfid)") }
@@ -57,6 +71,13 @@ final class SessionStore: ObservableObject {
             if !device.serverDev.isEmpty { parts.append("KUGOU_API_DEV=\(device.serverDev)") }
             if !device.mac.isEmpty { parts.append("KUGOU_API_MAC=\(device.mac)") }
         }
-        return parts.isEmpty ? nil : parts.joined(separator: ";")
+        return parts
+    }
+
+    private func clearLoginCookies() {
+        let names: Set<String> = ["token", "userid", "t1", "vip_token", "vip_type"]
+        for cookie in HTTPCookieStorage.shared.cookies ?? [] where names.contains(cookie.name) {
+            HTTPCookieStorage.shared.deleteCookie(cookie)
+        }
     }
 }

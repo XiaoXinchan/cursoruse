@@ -134,11 +134,11 @@ struct LoginView: View {
         defer { loading = false }
         do {
             await APIClient.shared.registerDeviceIfNeeded()
-            let json = try await APIClient.shared.get("/login", query: [
+            let result = try await APIClient.shared.getPayload("/login", query: [
                 "username": name,
                 "password": password
             ])
-            try applyLogin(json)
+            try applyLogin(result.json, cookies: result.cookies)
         } catch {
             message = error.localizedDescription
         }
@@ -185,14 +185,14 @@ struct LoginView: View {
             if let userid, !userid.isEmpty {
                 query["userid"] = userid
             }
-            let json = try await APIClient.shared.get("/login/cellphone", query: query)
-            let pending = LoginAccount.list(from: json)
+            let result = try await APIClient.shared.getPayload("/login/cellphone", query: query)
+            let pending = LoginAccount.list(from: result.json)
             if !pending.isEmpty, userid == nil {
                 accounts = pending
                 message = "该手机绑定多个账号，请选择要登录的账号"
                 return
             }
-            try applyLogin(json)
+            try applyLogin(result.json, cookies: result.cookies)
         } catch APIError.multipleAccounts(let list) {
             accounts = list
             message = "该手机绑定多个账号，请选择要登录的账号"
@@ -201,14 +201,16 @@ struct LoginView: View {
         }
     }
 
-    private func applyLogin(_ json: [String: Any]) throws {
+    private func applyLogin(_ json: [String: Any], cookies: [String: String]) throws {
         let data = JSONValue.dictionary(json["data"]).isEmpty ? json : JSONValue.dictionary(json["data"])
         let profile = UserProfile(
-            userid: JSONValue.firstString(data, keys: ["userid", "userId"]),
-            token: JSONValue.firstString(data, keys: ["token"]),
-            t1: JSONValue.firstString(data, keys: ["t1"]),
+            userid: firstCredential(data, cookies: cookies, keys: ["userid", "userId"]),
+            token: firstCredential(data, cookies: cookies, keys: ["token"]),
+            t1: firstCredential(data, cookies: cookies, keys: ["t1"]),
             nickname: JSONValue.firstString(data, keys: ["nickname", "username"]),
-            pic: CoverURL.make(JSONValue.firstString(data, keys: ["pic", "avatar"]))
+            pic: CoverURL.make(JSONValue.firstString(data, keys: ["pic", "avatar"])),
+            vipToken: firstCredential(data, cookies: cookies, keys: ["vip_token", "vipToken"]),
+            vipType: firstCredential(data, cookies: cookies, keys: ["vip_type", "vipType"])
         )
         guard !profile.token.isEmpty else {
             throw APIError.server(APIError.failureMessage(from: json, httpStatus: 200))
@@ -220,6 +222,16 @@ struct LoginView: View {
         if !isModal {
             dismiss()
         }
+    }
+
+    private func firstCredential(_ data: [String: Any], cookies: [String: String], keys: [String]) -> String {
+        let fromBody = JSONValue.firstString(data, keys: keys)
+        if !fromBody.isEmpty { return fromBody }
+        for key in keys {
+            let value = (cookies[key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !value.isEmpty, value != "undefined", value != "null" { return value }
+        }
+        return ""
     }
 
     private func startCountdown() {
