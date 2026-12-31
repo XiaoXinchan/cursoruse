@@ -356,10 +356,12 @@ enum MusicAPI {
         hash: String,
         preferredQuality: String,
         authenticated: Bool,
-        cachedOptions: [QualityOption] = []
+        cachedOptions: [QualityOption] = [],
+        albumId: String = "",
+        albumAudioId: String = ""
     ) async throws -> (url: URL, ext: String, quality: String, options: [QualityOption]) {
         if !authenticated {
-            let resolved = try await requestSongURL(hash: hash, quality: nil, authenticated: false)
+            let resolved = try await requestSongURL(hash: hash, quality: nil, authenticated: false, albumId: albumId, albumAudioId: albumAudioId)
             return (resolved.url, resolved.ext, "", [])
         }
 
@@ -383,22 +385,42 @@ enum MusicAPI {
         }
 
         var lastError: Error = APIError.server("这首歌暂时无法播放")
+        var sawAuthFailure = false
         for candidate in candidates {
             do {
-                let resolved = try await requestSongURL(hash: candidate.hash, quality: candidate.quality, authenticated: true)
+                let resolved = try await requestSongURL(
+                    hash: candidate.hash,
+                    quality: candidate.quality,
+                    authenticated: true,
+                    albumId: albumId,
+                    albumAudioId: albumAudioId
+                )
                 if resolved.ext.lowercased() == "mp4" { continue }
+                if resolved.preview {
+                    lastError = APIError.server("这首歌暂时无法播放完整音频")
+                    continue
+                }
                 return (resolved.url, resolved.ext, candidate.quality, options)
             } catch {
                 lastError = error
+                if case APIError.authRequired = error {
+                    sawAuthFailure = true
+                }
             }
         }
-        if let preview = try? await requestSongURL(hash: hash, quality: nil, authenticated: false) {
-            return (preview.url, preview.ext, "", options)
+        if sawAuthFailure {
+            throw APIError.authRequired("登录失效，请重新登录")
         }
         throw lastError
     }
 
-    private static func requestSongURL(hash: String, quality: String?, authenticated: Bool) async throws -> (url: URL, ext: String) {
+    private static func requestSongURL(
+        hash: String,
+        quality: String?,
+        authenticated: Bool,
+        albumId: String = "",
+        albumAudioId: String = ""
+    ) async throws -> (url: URL, ext: String, preview: Bool) {
         var query = ["hash": hash]
         if authenticated {
             query["quality"] = quality ?? "128"
@@ -406,14 +428,16 @@ enum MusicAPI {
         } else {
             query["free_part"] = "1"
         }
+        if !albumId.isEmpty { query["album_id"] = albumId }
+        if !albumAudioId.isEmpty { query["album_audio_id"] = albumAudioId }
         let json = try await APIClient.shared.get("/song/url", query: query)
         if json["status"] != nil, JSONValue.int(json["status"]) != 1 {
             let message = APIError.failureMessage(from: json, httpStatus: 200)
-            if APIError.isPrivilegeDenied(json) {
-                throw APIError.server("这首歌暂时无法播放")
-            }
             if APIError.requiresLogin(json) {
                 throw APIError.authRequired(message.contains("请求失败") ? "登录失效，请重新登录" : message)
+            }
+            if APIError.isPrivilegeDenied(json) {
+                throw APIError.server("这首歌暂时无法播放")
             }
             throw APIError.server(message.contains("请求失败") ? "这首歌暂时无法播放" : message)
         }
@@ -434,7 +458,15 @@ enum MusicAPI {
             throw APIError.server("这首歌暂时无法播放")
         }
         let ext = JSONValue.firstString(json, keys: ["extName", "extname"])
-        return (url, ext.isEmpty ? (url.pathExtension.isEmpty ? "mp3" : url.pathExtension) : ext)
+        return (url, ext.isEmpty ? (url.pathExtension.isEmpty ? "mp3" : url.pathExtension) : ext, isPreviewClip(json, url: url))
+    }
+
+    private static func isPreviewClip(_ json: [String: Any], url: URL) -> Bool {
+        if url.absoluteString.contains("/yp/p_") { return true }
+        let offset = JSONValue.dictionary(json["hash_offset"])
+        let endMs = JSONValue.int(offset["end_ms"])
+        let songMs = JSONValue.int(json["timeLength"]) * 1000
+        return endMs > 0 && (songMs == 0 || endMs + 1500 < songMs)
     }
 
     static func hotKeywords() async -> [String] {
