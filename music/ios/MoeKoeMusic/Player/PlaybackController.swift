@@ -171,6 +171,54 @@ final class PlaybackController: ObservableObject {
         Task { await loadCurrent(autoplay: true) }
     }
 
+    private func handlePlaybackEnded() {
+        let endedAt = currentTime
+        let expected = max(duration, Double(currentSong?.durationMs ?? 0) / 1000)
+        if !playingLocalFile, expected > 90, endedAt > 8, endedAt + 15 < expected {
+            Task { await recoverEarlyEnding(resumeAt: endedAt) }
+            return
+        }
+        playNextTrack()
+    }
+
+    private func recoverEarlyEnding(resumeAt: Double) async {
+        guard let song = currentSong else {
+            playNextTrack()
+            return
+        }
+        do {
+            let resolved = try await MusicAPI.resolvePlayback(
+                hash: song.hash,
+                preferredQuality: settings?.quality.rawValue ?? AudioQuality.standard.rawValue,
+                authenticated: session?.isAuthenticated ?? false,
+                cachedOptions: qualityOptions,
+                albumId: song.albumId,
+                albumAudioId: song.albumAudioId
+            )
+            let item = AVPlayerItem(url: resolved.url)
+            player.replaceCurrentItem(with: item)
+            qualityOptions = resolved.options
+            resolvedQuality = resolved.quality
+            isSeeking = true
+            await seekWhenReady(resumeAt, generation: loadGeneration)
+            isSeeking = false
+            player.play()
+            isPlaying = true
+            publishNowPlaying()
+        } catch {
+            errorMessage = error.localizedDescription
+            isPlaying = false
+            if shouldRequestLogin(for: error) {
+                if session?.isAuthenticated == true, case APIError.authRequired = error {
+                    session?.logout()
+                }
+                onAuthRequired?()
+                return
+            }
+            playNextTrack()
+        }
+    }
+
     func playNextTrack() {
         guard !queue.isEmpty else { return }
         if mode == .singleLoop {
@@ -329,7 +377,9 @@ final class PlaybackController: ObservableObject {
                     hash: song.hash,
                     preferredQuality: preferred,
                     authenticated: session?.isAuthenticated ?? false,
-                    cachedOptions: qualityOptions
+                    cachedOptions: qualityOptions,
+                    albumId: song.albumId,
+                    albumAudioId: song.albumAudioId
                 )
                 guard generation == loadGeneration else { return }
                 item = AVPlayerItem(url: resolved.url)
@@ -475,7 +525,7 @@ final class PlaybackController: ObservableObject {
         }
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
-                self?.playNextTrack()
+                self?.handlePlaybackEnded()
             }
         }
     }

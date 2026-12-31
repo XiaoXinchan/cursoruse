@@ -47,7 +47,13 @@ final class DownloadLibrary: ObservableObject {
         progress = 0
         lastError = ""
         do {
-            let resolved = try await MusicAPI.resolvePlayback(hash: song.hash, preferredQuality: quality, authenticated: authenticated)
+            let resolved = try await MusicAPI.resolvePlayback(
+                hash: song.hash,
+                preferredQuality: quality,
+                authenticated: authenticated,
+                albumId: song.albumId,
+                albumAudioId: song.albumAudioId
+            )
             let tempURL = try await fetchAudioFile(from: resolved.url)
             progress = 0.85
             let ext = resolved.ext.isEmpty ? "mp3" : resolved.ext
