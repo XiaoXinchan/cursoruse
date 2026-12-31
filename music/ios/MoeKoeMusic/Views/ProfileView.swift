@@ -12,11 +12,32 @@ struct ProfileView: View {
                             CoverImage(urlString: user.pic, cornerRadius: 28)
                                 .frame(width: 56, height: 56)
                             VStack(alignment: .leading) {
-                                Text(user.nickname.isEmpty ? "已登录" : user.nickname).font(.headline)
+                                HStack(spacing: 6) {
+                                    Text(user.nickname.isEmpty ? "已登录" : user.nickname).font(.headline)
+                                    if user.isVip {
+                                        Text(user.vipLabel.isEmpty ? "VIP" : user.vipLabel)
+                                            .font(.caption2.weight(.bold))
+                                            .foregroundColor(.orange)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(Color.orange.opacity(0.15))
+                                            .clipShape(Capsule())
+                                    }
+                                }
                                 Text("UID \(user.userid)").font(.caption).foregroundColor(.secondary)
                             }
                         }
+                        Button(app.claimingVIP ? "领取中…" : "领取 VIP") {
+                            Task { await app.claimVIP(manual: true) }
+                        }
+                        .disabled(app.claimingVIP)
+                        if !app.vipMessage.isEmpty {
+                            Text(app.vipMessage)
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
                         Button("退出登录", role: .destructive) {
+                            app.vipMessage = ""
                             app.session.logout()
                         }
                     } else {
@@ -41,6 +62,9 @@ struct ProfileView: View {
                 }
             }
             .navigationTitle("我的")
+            .task {
+                await app.refreshAccountProfile()
+            }
         }
         .navigationViewStyle(.stack)
     }

@@ -138,7 +138,7 @@ struct LoginView: View {
                 "username": name,
                 "password": password
             ])
-            try applyLogin(result.json, cookies: result.cookies)
+            try await applyLogin(result.json, cookies: result.cookies)
         } catch {
             message = error.localizedDescription
         }
@@ -192,7 +192,7 @@ struct LoginView: View {
                 message = "该手机绑定多个账号，请选择要登录的账号"
                 return
             }
-            try applyLogin(result.json, cookies: result.cookies)
+            try await applyLogin(result.json, cookies: result.cookies)
         } catch APIError.multipleAccounts(let list) {
             accounts = list
             message = "该手机绑定多个账号，请选择要登录的账号"
@@ -201,7 +201,7 @@ struct LoginView: View {
         }
     }
 
-    private func applyLogin(_ json: [String: Any], cookies: [String: String]) throws {
+    private func applyLogin(_ json: [String: Any], cookies: [String: String]) async throws {
         let data = JSONValue.dictionary(json["data"]).isEmpty ? json : JSONValue.dictionary(json["data"])
         let profile = UserProfile(
             userid: firstCredential(data, cookies: cookies, keys: ["userid", "userId"]),
@@ -216,8 +216,12 @@ struct LoginView: View {
             throw APIError.server(APIError.failureMessage(from: json, httpStatus: 200))
         }
         app.session.saveUser(profile)
-        message = "登录成功"
+        message = "登录成功，正在领取 VIP"
         accounts = []
+        await app.claimVIP(manual: false)
+        if !app.vipMessage.isEmpty {
+            message = app.vipMessage
+        }
         app.finishLogin()
         if !isModal {
             dismiss()
