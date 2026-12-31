@@ -1,10 +1,36 @@
 import Foundation
 
+struct LoginAccount: Identifiable, Hashable {
+    var userid: String
+    var nickname: String
+    var pic: String
+    var grade: Int
+
+    var id: String { userid }
+
+    static func list(from json: [String: Any]) -> [LoginAccount] {
+        let data = JSONValue.dictionary(json["data"])
+        return JSONValue.array(data["info_list"]).compactMap { raw in
+            let dict = JSONValue.dictionary(raw)
+            let userid = JSONValue.firstString(dict, keys: ["userid", "userId", "uid"])
+            guard !userid.isEmpty else { return nil }
+            return LoginAccount(
+                userid: userid,
+                nickname: JSONValue.firstString(dict, keys: ["nickname", "username", "user_name"]),
+                pic: CoverURL.make(JSONValue.firstString(dict, keys: ["pic", "avatar", "photo"])),
+                grade: JSONValue.int(dict["p_grade"] ?? dict["grade"])
+            )
+        }
+    }
+}
+
 enum APIError: LocalizedError {
     case invalidURL
     case badResponse
     case server(String)
     case unreachable
+    case authRequired(String)
+    case multipleAccounts([LoginAccount])
 
     var errorDescription: String? {
         switch self {
@@ -12,7 +38,38 @@ enum APIError: LocalizedError {
         case .badResponse: return "服务器返回无法解析"
         case .server(let message): return message
         case .unreachable: return "无法连接音乐服务，请确认当前网络可访问 IPv6 后端"
+        case .authRequired(let message): return message
+        case .multipleAccounts: return "该手机绑定多个账号，请选择要登录的账号"
         }
+    }
+
+    static func failureMessage(from json: [String: Any], httpStatus: Int) -> String {
+        if JSONValue.int(json["error_code"] ?? json["errcode"]) == 20028 || !JSONValue.string(json["ssaCode"]).isEmpty {
+            return "需要完成安全验证后再试"
+        }
+        if let data = json["data"] as? String, !data.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return data
+        }
+        let nested = JSONValue.dictionary(json["data"])
+        for key in ["errmsg", "error", "msg", "message", "error_msg"] {
+            let value = JSONValue.string(nested[key]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !value.isEmpty { return value }
+        }
+        for key in ["error", "error_msg", "msg", "message"] {
+            let value = JSONValue.string(json[key]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !value.isEmpty { return value }
+        }
+        let code = JSONValue.int(json["error_code"] ?? json["errcode"])
+        if code != 0 { return "请求失败（\(code)）" }
+        return "请求失败（\(httpStatus)）"
+    }
+
+    static func requiresLogin(_ json: [String: Any]) -> Bool {
+        if JSONValue.int(json["status"]) == 2 { return true }
+        let code = JSONValue.int(json["error_code"] ?? json["errcode"])
+        if code == 20017 || code == 20018 { return true }
+        let message = failureMessage(from: json, httpStatus: 0)
+        return message.contains("登录") || message.contains("登陆") || message.contains("鉴权")
     }
 }
 
@@ -21,6 +78,7 @@ final class APIClient {
     static let baseURL = URL(string: "http://www.chanbaihai.cn:18766/api")!
 
     private let session: URLSession
+    private let registrationGate = DeviceRegistrationGate()
     weak var sessionStore: SessionStore?
 
     private init() {
@@ -28,6 +86,10 @@ final class APIClient {
         config.timeoutIntervalForRequest = 20
         config.timeoutIntervalForResource = 60
         config.waitsForConnectivity = true
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
         session = URLSession(configuration: config)
     }
 
@@ -52,10 +114,17 @@ final class APIClient {
         do {
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else { throw APIError.badResponse }
-            let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+            let json = Self.jsonObject(from: data)
             if !(200...299).contains(http.statusCode) {
-                let message = JSONValue.string(json["error"]).isEmpty ? JSONValue.string(json["data"]) : JSONValue.string(json["error"])
-                throw APIError.server(message.isEmpty ? "请求失败（\(http.statusCode)）" : message)
+                let accounts = LoginAccount.list(from: json)
+                if !accounts.isEmpty {
+                    throw APIError.multipleAccounts(accounts)
+                }
+                let message = APIError.failureMessage(from: json, httpStatus: http.statusCode)
+                if APIError.requiresLogin(json) {
+                    throw APIError.authRequired(message)
+                }
+                throw APIError.server(message)
             }
             return json
         } catch let error as APIError {
@@ -66,25 +135,156 @@ final class APIClient {
     }
 
     func registerDeviceIfNeeded() async {
-        let hasDevice = await MainActor.run { sessionStore?.device != nil }
-        if hasDevice { return }
-        do {
-            let json = try await get("/register/dev")
-            let data = JSONValue.dictionary(json["data"]).isEmpty ? json : JSONValue.dictionary(json["data"])
-            let device = DeviceProfile(
-                dfid: JSONValue.firstString(data, keys: ["dfid"]),
-                mid: JSONValue.firstString(data, keys: ["mid"]),
-                guid: JSONValue.firstString(data, keys: ["guid"]),
-                serverDev: JSONValue.firstString(data, keys: ["serverDev", "dev"]),
-                mac: JSONValue.firstString(data, keys: ["mac"])
-            )
-            await MainActor.run {
-                sessionStore?.saveDevice(device)
-                sessionStore?.statusMessage = ""
-            }
-        } catch {
-            await MainActor.run { sessionStore?.statusMessage = error.localizedDescription }
+        let usable = await MainActor.run { sessionStore?.device?.isUsable == true }
+        if usable { return }
+
+        await registrationGate.run { [weak self] in
+            await self?.performDeviceRegistration()
         }
+    }
+
+    private func performDeviceRegistration() async {
+        var lastMessage = "设备注册失败，请稍后重试"
+        for attempt in 0..<3 {
+            let usable = await MainActor.run { sessionStore?.device?.isUsable == true }
+            if usable { return }
+            do {
+                let timestamp = String(Int(Date().timeIntervalSince1970 * 1000) + attempt)
+                let result = try await request("/register/dev", query: ["timestamp": timestamp])
+                let data = JSONValue.dictionary(result.json["data"])
+                let dfid = Self.validDeviceValue(JSONValue.firstString(data, keys: ["dfid"]))
+                    ?? Self.validDeviceValue(result.cookies["dfid"] ?? "")
+                guard let dfid else {
+                    throw APIError.server(lastMessage)
+                }
+                let device = DeviceProfile(
+                    dfid: dfid,
+                    mid: Self.validDeviceValue(JSONValue.firstString(data, keys: ["mid"]))
+                        ?? Self.validDeviceValue(result.cookies["KUGOU_API_MID"] ?? "")
+                        ?? "",
+                    guid: Self.validDeviceValue(JSONValue.firstString(data, keys: ["guid"]))
+                        ?? Self.validDeviceValue(result.cookies["KUGOU_API_GUID"] ?? "")
+                        ?? "",
+                    serverDev: Self.validDeviceValue(JSONValue.firstString(data, keys: ["serverDev", "dev"]))
+                        ?? Self.validDeviceValue(result.cookies["KUGOU_API_DEV"] ?? "")
+                        ?? "",
+                    mac: Self.validDeviceValue(JSONValue.firstString(data, keys: ["mac"]))
+                        ?? Self.validDeviceValue(result.cookies["KUGOU_API_MAC"] ?? "")
+                        ?? ""
+                )
+                await MainActor.run {
+                    sessionStore?.saveDevice(device)
+                    sessionStore?.statusMessage = ""
+                }
+                return
+            } catch {
+                lastMessage = error.localizedDescription
+                if attempt < 2 {
+                    try? await Task.sleep(nanoseconds: 350_000_000)
+                }
+            }
+        }
+        let message = lastMessage
+        await MainActor.run { sessionStore?.statusMessage = message }
+    }
+
+    private func request(_ path: String, query: [String: String] = [:]) async throws -> (json: [String: Any], cookies: [String: String]) {
+        var cleaned = path
+        if !cleaned.hasPrefix("/") { cleaned = "/" + cleaned }
+        guard var components = URLComponents(string: Self.baseURL.absoluteString + cleaned) else {
+            throw APIError.invalidURL
+        }
+        if !query.isEmpty {
+            components.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
+        }
+        guard let url = components.url else { throw APIError.invalidURL }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let header = await MainActor.run(body: { sessionStore?.authorizationHeader() }) {
+            request.setValue(header, forHTTPHeaderField: "Authorization")
+        }
+
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse else { throw APIError.badResponse }
+            let json = Self.jsonObject(from: data)
+            if !(200...299).contains(http.statusCode) {
+                let message = APIError.failureMessage(from: json, httpStatus: http.statusCode)
+                throw APIError.server(message)
+            }
+            return (json, Self.cookieValues(from: http, url: url))
+        } catch let error as APIError {
+            throw error
+        } catch {
+            throw APIError.unreachable
+        }
+    }
+
+    private static func jsonObject(from data: Data) -> [String: Any] {
+        if let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            return json
+        }
+        guard var text = String(data: data, encoding: .utf8) else { return [:] }
+        if let start = text.range(of: "<!--KG_TAG_RES_START-->") {
+            text = String(text[start.upperBound...])
+        }
+        if let end = text.range(of: "<!--KG_TAG_RES_END-->") {
+            text = String(text[..<end.lowerBound])
+        }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let payload = trimmed.data(using: .utf8),
+              let json = (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any] else {
+            return [:]
+        }
+        return json
+    }
+
+    private static func cookieValues(from response: HTTPURLResponse, url: URL) -> [String: String] {
+        var fields: [String: String] = [:]
+        for (key, value) in response.allHeaderFields {
+            fields[String(describing: key)] = String(describing: value)
+        }
+        var values: [String: String] = [:]
+        for cookie in HTTPCookie.cookies(withResponseHeaderFields: fields, for: url) {
+            values[cookie.name] = cookie.value
+        }
+        let raw = fields.first { $0.key.lowercased() == "set-cookie" }?.value ?? ""
+        for name in ["dfid", "KUGOU_API_MID", "KUGOU_API_GUID", "KUGOU_API_DEV", "KUGOU_API_MAC"] where values[name] == nil {
+            guard let range = raw.range(of: "\(name)=") else { continue }
+            let rest = raw[range.upperBound...]
+            let value = rest.prefix { $0 != ";" && $0 != "," && $0 != "\n" }
+            if !value.isEmpty { values[name] = String(value) }
+        }
+        return values
+    }
+
+    private static func validDeviceValue(_ raw: String) -> String? {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.isEmpty || value == "undefined" || value == "null" { return nil }
+        return value
+    }
+}
+
+private actor DeviceRegistrationGate {
+    private var inFlight: Task<Void, Never>?
+
+    func run(_ work: @escaping @Sendable () async -> Void) async {
+        if let inFlight {
+            await inFlight.value
+            return
+        }
+        let task = Task { await work() }
+        inFlight = task
+        await task.value
+        inFlight = nil
+    }
+}
+
+private extension DeviceProfile {
+    var isUsable: Bool {
+        !dfid.isEmpty && dfid != "undefined"
     }
 }
 
@@ -190,8 +390,11 @@ enum MusicAPI {
         }
         let json = try await APIClient.shared.get("/song/url", query: query)
         if json["status"] != nil, JSONValue.int(json["status"]) != 1 {
-            let message = JSONValue.string(json["error"])
-            throw APIError.server(message.isEmpty ? "这首歌暂时无法播放" : message)
+            let message = APIError.failureMessage(from: json, httpStatus: 200)
+            if APIError.requiresLogin(json) {
+                throw APIError.authRequired(message.contains("请求失败") ? "登录失效，请重新登录" : message)
+            }
+            throw APIError.server(message.contains("请求失败") ? "这首歌暂时无法播放" : message)
         }
         let urlString: String
         if let urls = json["url"] as? [String], let first = urls.first, !first.isEmpty {

@@ -13,12 +13,18 @@ final class AppModel: ObservableObject {
     @Published var bootMessage = "正在准备音乐服务…"
     @Published var banner = ""
     @Published var contentReloadID = 0
+    @Published var showLogin = false
+    @Published var retryPlaybackAfterLogin = false
 
     private var cancellables = Set<AnyCancellable>()
 
     init() {
         APIClient.shared.sessionStore = session
         player.attach(session: session, downloads: downloads, settings: settings, history: history)
+        player.onAuthRequired = { [weak self] in
+            self?.retryPlaybackAfterLogin = true
+            self?.showLogin = true
+        }
         session.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
         downloads.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
         history.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
@@ -39,6 +45,13 @@ final class AppModel: ObservableObject {
 
     func downloadSong(_ song: Song) async {
         await downloads.download(song: song, authenticated: session.isAuthenticated, quality: settings.quality.rawValue)
+    }
+
+    func finishLogin() {
+        showLogin = false
+        guard retryPlaybackAfterLogin else { return }
+        retryPlaybackAfterLogin = false
+        player.retryCurrent()
     }
 
     func bootstrap() async {

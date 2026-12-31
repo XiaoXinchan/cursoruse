@@ -388,6 +388,9 @@ struct SearchView: View {
             if category == .complex {
                 let json = try await APIClient.shared.get("/search/complex", query: ["keywords": text])
                 applyComplex(json)
+                if isCurrentEmpty {
+                    try await loadComplexFallback(text)
+                }
             } else {
                 let json = try await APIClient.shared.get("/search", query: [
                     "keywords": text,
@@ -432,6 +435,34 @@ struct SearchView: View {
             default: break
             }
         }
+    }
+
+    private func loadComplexFallback(_ text: String) async throws {
+        async let songJSON = APIClient.shared.get("/search", query: [
+            "keywords": text, "page": "1", "pagesize": "30", "type": "song"
+        ])
+        async let playlistJSON = APIClient.shared.get("/search", query: [
+            "keywords": text, "page": "1", "pagesize": "8", "type": "special"
+        ])
+        async let albumJSON = APIClient.shared.get("/search", query: [
+            "keywords": text, "page": "1", "pagesize": "8", "type": "album"
+        ])
+        async let artistJSON = APIClient.shared.get("/search", query: [
+            "keywords": text, "page": "1", "pagesize": "8", "type": "author"
+        ])
+        async let mvJSON = APIClient.shared.get("/search", query: [
+            "keywords": text, "page": "1", "pagesize": "8", "type": "mv"
+        ])
+        let songData = JSONValue.dictionary(try await songJSON["data"])
+        let playlistData = JSONValue.dictionary(try await playlistJSON["data"])
+        let albumData = JSONValue.dictionary(try await albumJSON["data"])
+        let artistData = JSONValue.dictionary(try await artistJSON["data"])
+        let mvData = JSONValue.dictionary(try await mvJSON["data"])
+        songs = JSONValue.array(songData["lists"]).compactMap(Song.parse)
+        playlists = JSONValue.array(playlistData["lists"]).compactMap(PlaylistSummary.parse)
+        albums = JSONValue.array(albumData["lists"]).compactMap(SearchAlbum.parse)
+        artists = JSONValue.array(artistData["lists"]).compactMap(SearchArtist.parse)
+        mvs = JSONValue.array(mvData["lists"]).compactMap(SearchMV.parse)
     }
 
     private func applyTyped(_ json: [String: Any]) {

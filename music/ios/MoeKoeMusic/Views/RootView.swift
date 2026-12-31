@@ -31,6 +31,15 @@ struct RootView: View {
             FullPlayerView()
                 .environmentObject(app)
         }
+        .fullScreenCover(isPresented: Binding(
+            get: { app.showLogin && !app.player.showFullPlayer },
+            set: { if !$0 { app.showLogin = false } }
+        )) {
+            NavigationView {
+                LoginView(isModal: true)
+            }
+            .environmentObject(app)
+        }
         .onAppear {
             guard !didApplyStartupPage else { return }
             selectedTab = app.settings.startupPage.tabIndex
