@@ -1,4 +1,7 @@
 web/node_modules/
+ios/kugou/node_modules/
+ios/kugou/entry.generated.js
+ios/kugou/package-lock.json
 web/dist/
 web/dev-dist/
 ios/build/
