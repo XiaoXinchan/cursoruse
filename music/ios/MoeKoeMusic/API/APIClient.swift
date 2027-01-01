@@ -37,7 +37,7 @@ enum APIError: LocalizedError {
         case .invalidURL: return "接口地址无效"
         case .badResponse: return "服务器返回无法解析"
         case .server(let message): return message
-        case .unreachable: return "无法连接音乐服务，请确认当前网络可访问 IPv6 后端"
+        case .unreachable: return "无法连接音乐服务，请检查网络后重试"
         case .authRequired(let message): return message
         case .multipleAccounts: return "该手机绑定多个账号，请选择要登录的账号"
         }
@@ -78,24 +78,11 @@ enum APIError: LocalizedError {
 
 final class APIClient {
     static let shared = APIClient()
-    static let baseURL = URL(string: "http://www.chanbaihai.cn:18766/api")!
 
-    private let session: URLSession
     private let registrationGate = DeviceRegistrationGate()
     weak var sessionStore: SessionStore?
 
-    private init() {
-        let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 20
-        config.timeoutIntervalForResource = 60
-        config.waitsForConnectivity = true
-        config.httpCookieStorage = HTTPCookieStorage.shared
-        config.httpShouldSetCookies = true
-        config.httpCookieAcceptPolicy = .always
-        config.urlCache = nil
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        session = URLSession(configuration: config)
-    }
+    private init() {}
 
     func get(_ path: String, query: [String: String] = [:]) async throws -> [String: Any] {
         try await getPayload(path, query: query).json
@@ -103,25 +90,10 @@ final class APIClient {
 
     /// 业务失败也会带回 JSON，例如签到接口用 HTTP 502 返回 error_code。
     func getJSON(_ path: String, query: [String: String] = [:]) async throws -> [String: Any] {
-        var cleaned = path
-        if !cleaned.hasPrefix("/") { cleaned = "/" + cleaned }
-        guard var components = URLComponents(string: Self.baseURL.absoluteString + cleaned) else {
-            throw APIError.invalidURL
-        }
-        if !query.isEmpty {
-            components.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
-        }
-        guard let url = components.url else { throw APIError.invalidURL }
-
-        var request = URLRequest(url: url)
-        request.httpMethod = "GET"
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        await applyCredentials(to: &request)
-
         do {
-            let (data, response) = try await session.data(for: request)
-            guard response is HTTPURLResponse else { throw APIError.badResponse }
-            return Self.jsonObject(from: data)
+            let result = try await perform(path, query: query)
+            await rememberDevice(result.cookies)
+            return result.json
         } catch let error as APIError {
             throw error
         } catch {
@@ -130,38 +102,21 @@ final class APIClient {
     }
 
     func getPayload(_ path: String, query: [String: String] = [:]) async throws -> (json: [String: Any], cookies: [String: String]) {
-        var cleaned = path
-        if !cleaned.hasPrefix("/") { cleaned = "/" + cleaned }
-        guard var components = URLComponents(string: Self.baseURL.absoluteString + cleaned) else {
-            throw APIError.invalidURL
-        }
-        if !query.isEmpty {
-            components.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
-        }
-        guard let url = components.url else { throw APIError.invalidURL }
-
-        var request = URLRequest(url: url)
-        request.httpMethod = "GET"
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        await applyCredentials(to: &request)
-
         do {
-            let (data, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse else { throw APIError.badResponse }
-            let json = Self.jsonObject(from: data)
-            let cookies = Self.cookieValues(from: http, url: url)
-            if !(200...299).contains(http.statusCode) {
-                let accounts = LoginAccount.list(from: json)
+            let result = try await perform(path, query: query)
+            await rememberDevice(result.cookies)
+            if !(200...299).contains(result.status) {
+                let accounts = LoginAccount.list(from: result.json)
                 if !accounts.isEmpty {
                     throw APIError.multipleAccounts(accounts)
                 }
-                let message = APIError.failureMessage(from: json, httpStatus: http.statusCode)
-                if APIError.requiresLogin(json) {
+                let message = APIError.failureMessage(from: result.json, httpStatus: result.status)
+                if APIError.requiresLogin(result.json) {
                     throw APIError.authRequired(message)
                 }
                 throw APIError.server(message)
             }
-            return (json, cookies)
+            return (result.json, result.cookies)
         } catch let error as APIError {
             throw error
         } catch {
@@ -224,30 +179,14 @@ final class APIClient {
     }
 
     private func request(_ path: String, query: [String: String] = [:]) async throws -> (json: [String: Any], cookies: [String: String]) {
-        var cleaned = path
-        if !cleaned.hasPrefix("/") { cleaned = "/" + cleaned }
-        guard var components = URLComponents(string: Self.baseURL.absoluteString + cleaned) else {
-            throw APIError.invalidURL
-        }
-        if !query.isEmpty {
-            components.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
-        }
-        guard let url = components.url else { throw APIError.invalidURL }
-
-        var request = URLRequest(url: url)
-        request.httpMethod = "GET"
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        await applyCredentials(to: &request)
-
         do {
-            let (data, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse else { throw APIError.badResponse }
-            let json = Self.jsonObject(from: data)
-            if !(200...299).contains(http.statusCode) {
-                let message = APIError.failureMessage(from: json, httpStatus: http.statusCode)
+            let result = try await perform(path, query: query)
+            await rememberDevice(result.cookies)
+            if !(200...299).contains(result.status) {
+                let message = APIError.failureMessage(from: result.json, httpStatus: result.status)
                 throw APIError.server(message)
             }
-            return (json, Self.cookieValues(from: http, url: url))
+            return (result.json, result.cookies)
         } catch let error as APIError {
             throw error
         } catch {
@@ -255,51 +194,23 @@ final class APIClient {
         }
     }
 
-    private static func jsonObject(from data: Data) -> [String: Any] {
-        if let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
-            return json
-        }
-        guard var text = String(data: data, encoding: .utf8) else { return [:] }
-        if let start = text.range(of: "<!--KG_TAG_RES_START-->") {
-            text = String(text[start.upperBound...])
-        }
-        if let end = text.range(of: "<!--KG_TAG_RES_END-->") {
-            text = String(text[..<end.lowerBound])
-        }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let payload = trimmed.data(using: .utf8),
-              let json = (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any] else {
-            return [:]
-        }
-        return json
+    private func perform(_ path: String, query: [String: String]) async throws -> KugouRuntime.Result {
+        var cleaned = path
+        if !cleaned.hasPrefix("/") { cleaned = "/" + cleaned }
+        try await ensureDeviceIdentity()
+        let cookie = await MainActor.run { sessionStore?.credentialCookie() ?? "" }
+        return try await KugouRuntime.shared.invoke(path: cleaned, query: query, cookie: cookie)
     }
 
-    private static func cookieValues(from response: HTTPURLResponse, url: URL) -> [String: String] {
-        var fields: [String: String] = [:]
-        for (key, value) in response.allHeaderFields {
-            fields[String(describing: key)] = String(describing: value)
-        }
-        var values: [String: String] = [:]
-        for cookie in HTTPCookie.cookies(withResponseHeaderFields: fields, for: url) {
-            values[cookie.name] = cookie.value
-        }
-        let raw = fields.first { $0.key.lowercased() == "set-cookie" }?.value ?? ""
-        for name in ["dfid", "KUGOU_API_MID", "KUGOU_API_GUID", "KUGOU_API_DEV", "KUGOU_API_MAC", "token", "userid", "t1", "vip_token", "vip_type"] where values[name] == nil {
-            guard let range = raw.range(of: "\(name)=") else { continue }
-            let rest = raw[range.upperBound...]
-            let value = rest.prefix { $0 != ";" && $0 != "," && $0 != "\n" }
-            if !value.isEmpty { values[name] = String(value) }
-        }
-        return values
+    private func ensureDeviceIdentity() async throws {
+        let existing = await MainActor.run { sessionStore?.credentialCookie() ?? "" }
+        let generated = try await KugouRuntime.shared.ensureDevice(cookie: existing)
+        await rememberDevice(generated)
     }
 
-    private func applyCredentials(to request: inout URLRequest) async {
-        let headers = await MainActor.run { sessionStore?.credentialHeaders() }
-        if let authorization = headers?.authorization {
-            request.setValue(authorization, forHTTPHeaderField: "Authorization")
-        }
-        if let cookie = headers?.cookie {
-            request.setValue(cookie, forHTTPHeaderField: "Cookie")
+    private func rememberDevice(_ cookies: [String: String]) async {
+        await MainActor.run {
+            sessionStore?.mergeDeviceCookies(cookies)
         }
     }
 

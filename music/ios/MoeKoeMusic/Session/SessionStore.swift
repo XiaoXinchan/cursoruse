@@ -10,6 +10,7 @@ final class SessionStore: ObservableObject {
     private let defaults = UserDefaults.standard
     private let userKey = "moe.native.user"
     private let deviceKey = "moe.native.device"
+    private let webglKey = "moe.native.webgl"
 
     var isAuthenticated: Bool {
         !(user?.token.isEmpty ?? true) && !(user?.userid.isEmpty ?? true)
@@ -64,6 +65,27 @@ final class SessionStore: ObservableObject {
         return (parts.joined(separator: ";"), parts.joined(separator: "; "))
     }
 
+    func credentialCookie() -> String {
+        credentialParts().joined(separator: "; ")
+    }
+
+    func mergeDeviceCookies(_ cookies: [String: String]) {
+        let current = device ?? DeviceProfile(dfid: "", mid: "", guid: "", serverDev: "", mac: "")
+        let next = DeviceProfile(
+            dfid: Self.kept(cookies["dfid"], fallback: current.dfid),
+            mid: Self.kept(cookies["KUGOU_API_MID"] ?? cookies["mid"], fallback: current.mid),
+            guid: Self.kept(cookies["KUGOU_API_GUID"], fallback: current.guid),
+            serverDev: Self.kept(cookies["KUGOU_API_DEV"], fallback: current.serverDev),
+            mac: Self.kept(cookies["KUGOU_API_MAC"], fallback: current.mac)
+        )
+        if let webgl = cookies["KUGOU_API_WEBGL"], !webgl.isEmpty, webgl != "undefined" {
+            defaults.set(webgl, forKey: webglKey)
+        }
+        if next != current {
+            saveDevice(next)
+        }
+    }
+
     private func credentialParts() -> [String] {
         var parts: [String] = []
         if let user {
@@ -80,7 +102,16 @@ final class SessionStore: ObservableObject {
             if !device.serverDev.isEmpty { parts.append("KUGOU_API_DEV=\(device.serverDev)") }
             if !device.mac.isEmpty { parts.append("KUGOU_API_MAC=\(device.mac)") }
         }
+        if let webgl = defaults.string(forKey: webglKey), !webgl.isEmpty {
+            parts.append("KUGOU_API_WEBGL=\(webgl)")
+        }
         return parts
+    }
+
+    private static func kept(_ raw: String?, fallback: String) -> String {
+        let value = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.isEmpty || value == "undefined" || value == "null" { return fallback }
+        return value
     }
 
     private func clearLoginCookies() {

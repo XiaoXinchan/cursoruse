@@ -7,6 +7,10 @@ DIST="$ROOT/dist"
 SCHEME="MoeKoeMusic"
 OUTPUT_NAME="HMMusic"
 
+if [ -d "$ROOT/web/node_modules/kugoumusicapi" ] && command -v node >/dev/null 2>&1; then
+  node "$ROOT/scripts/bundle-kugou.mjs"
+fi
+
 cd "$IOS"
 xcodegen generate
 
