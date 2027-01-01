@@ -5,8 +5,31 @@ struct FullPlayerView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showQueue = false
     @State private var lyricMessage = ""
+    @State private var detailMessage = ""
+    @State private var resolvingDetail = false
+    @State private var artistChoices: [SearchArtist] = []
+    @State private var showArtistChoices = false
+    @State private var openedArtist: SearchArtist?
+    @State private var openedAlbum: SearchAlbum?
+    @State private var showArtistDetail = false
+    @State private var showAlbumDetail = false
 
     var body: some View {
+        NavigationView {
+            playerBody
+                .navigationBarHidden(true)
+                .background(detailLinks)
+        }
+        .navigationViewStyle(.stack)
+        .confirmationDialog("选择歌手", isPresented: $showArtistChoices, titleVisibility: .visible) {
+            ForEach(artistChoices) { artist in
+                Button(artist.name) { openArtist(artist) }
+            }
+            Button("取消", role: .cancel) {}
+        }
+    }
+
+    private var playerBody: some View {
         ZStack {
             CoverCarouselBackground(images: carouselImages)
             LinearGradient(
@@ -35,14 +58,30 @@ struct FullPlayerView: View {
                         .frame(width: 72, height: 72)
                         .shadow(radius: 8)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(app.player.currentSong?.name ?? "未在播放")
-                            .font(.headline)
-                            .foregroundColor(.white)
-                            .lineLimit(2)
-                        Text(app.player.currentSong?.artist ?? "")
-                            .font(.subheadline)
-                            .foregroundColor(.white.opacity(0.72))
-                            .lineLimit(1)
+                        Button {
+                            Task { await openAlbumDetail() }
+                        } label: {
+                            Text(app.player.currentSong?.name ?? "未在播放")
+                                .font(.headline)
+                                .foregroundColor(.white)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(app.player.currentSong == nil || resolvingDetail)
+                        .accessibilityHint("打开专辑详情")
+
+                        Button {
+                            Task { await openArtistDetail() }
+                        } label: {
+                            Text(app.player.currentSong?.artist ?? "")
+                                .font(.subheadline)
+                                .foregroundColor(.white.opacity(0.72))
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled((app.player.currentSong?.artist ?? "").isEmpty || resolvingDetail)
+                        .accessibilityHint("打开歌手详情")
                     }
                     Spacer()
                 }
@@ -63,6 +102,12 @@ struct FullPlayerView: View {
                 }
                 if !lyricMessage.isEmpty {
                     Text(lyricMessage).font(.caption).foregroundColor(.white.opacity(0.72))
+                }
+                if resolvingDetail {
+                    Text("正在打开详情…").font(.caption).foregroundColor(.white.opacity(0.72))
+                }
+                if !detailMessage.isEmpty {
+                    Text(detailMessage).font(.caption).foregroundColor(.white.opacity(0.72))
                 }
                 if !app.downloads.lastError.isEmpty {
                     Text(app.downloads.lastError).font(.footnote).foregroundColor(.red).padding(.horizontal)
@@ -98,6 +143,71 @@ struct FullPlayerView: View {
         }
         .onChange(of: app.player.currentSong?.hash) { _ in
             app.player.refreshCoverCarousel()
+            detailMessage = ""
+        }
+    }
+
+    private var detailLinks: some View {
+        Group {
+            NavigationLink(isActive: $showArtistDetail) {
+                if let openedArtist {
+                    ArtistDetailView(artist: openedArtist)
+                }
+            } label: {
+                EmptyView()
+            }
+            NavigationLink(isActive: $showAlbumDetail) {
+                if let openedAlbum {
+                    AlbumDetailView(album: openedAlbum)
+                }
+            } label: {
+                EmptyView()
+            }
+        }
+    }
+
+    private func openArtist(_ artist: SearchArtist) {
+        showQueue = false
+        openedArtist = artist
+        showArtistDetail = true
+    }
+
+    private func openAlbumDetail() async {
+        guard let song = app.player.currentSong else { return }
+        resolvingDetail = true
+        detailMessage = ""
+        defer { resolvingDetail = false }
+        do {
+            let links = try await MusicAPI.detailLinks(for: song)
+            guard let album = links.album else {
+                detailMessage = "这首歌暂时没有可打开的详情"
+                return
+            }
+            showQueue = false
+            openedAlbum = album
+            showAlbumDetail = true
+        } catch {
+            detailMessage = error.localizedDescription
+        }
+    }
+
+    private func openArtistDetail() async {
+        guard let song = app.player.currentSong else { return }
+        resolvingDetail = true
+        detailMessage = ""
+        defer { resolvingDetail = false }
+        do {
+            let links = try await MusicAPI.detailLinks(for: song)
+            if links.artists.count == 1, let artist = links.artists.first {
+                openArtist(artist)
+            } else if links.artists.count > 1 {
+                artistChoices = links.artists
+                showArtistChoices = true
+            } else {
+                detailMessage = "暂时找不到这位歌手的详情"
+            }
+        } catch {
+            detailMessage = error.localizedDescription
         }
     }
 
