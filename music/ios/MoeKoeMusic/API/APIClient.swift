@@ -408,6 +408,77 @@ enum MusicAPI {
         return endMs > 0 && (songMs == 0 || endMs + 1500 < songMs)
     }
 
+    static func detailLinks(for song: Song) async throws -> (artists: [SearchArtist], album: SearchAlbum?) {
+        var resolved = song
+        if resolved.artistId.isEmpty || resolved.albumId.isEmpty || resolved.albumId == "0" {
+            if let matched = try await lookupSong(song) {
+                if resolved.artistId.isEmpty { resolved.artistId = matched.artistId }
+                if resolved.albumId.isEmpty || resolved.albumId == "0" { resolved.albumId = matched.albumId }
+                if resolved.album.isEmpty { resolved.album = matched.album }
+                if resolved.artist.isEmpty { resolved.artist = matched.artist }
+            }
+        }
+
+        let ids = resolved.artistId.split(separator: ",").map(String.init).filter { !$0.isEmpty && $0 != "0" }
+        let names = resolved.artist.components(separatedBy: "、").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        var artists: [SearchArtist] = []
+        if ids.isEmpty {
+            for name in names where name != "未知歌手" {
+                if let artist = try await lookupArtist(named: name) {
+                    artists.append(artist)
+                }
+            }
+        } else {
+            for (index, id) in ids.enumerated() {
+                let name = index < names.count ? names[index] : (names.first ?? resolved.artist)
+                artists.append(SearchArtist(id: id, name: name.isEmpty ? "歌手" : name, avatar: "", albumCount: 0, songCount: 0))
+            }
+        }
+
+        let albumId = resolved.albumId == "0" ? "" : resolved.albumId
+        let album: SearchAlbum?
+        if albumId.isEmpty {
+            album = nil
+        } else {
+            album = SearchAlbum(
+                id: albumId,
+                name: resolved.album.isEmpty ? resolved.name : resolved.album,
+                artist: resolved.artist,
+                coverURL: resolved.coverURL,
+                songCount: 0
+            )
+        }
+        return (artists, album)
+    }
+
+    private static func lookupSong(_ song: Song) async throws -> Song? {
+        let keyword = [song.name, song.artist].filter { !$0.isEmpty && $0 != "未知歌手" }.joined(separator: " ")
+        guard !keyword.isEmpty else { return nil }
+        let json = try await APIClient.shared.get("/search", query: [
+            "keywords": keyword,
+            "page": "1",
+            "pagesize": "10",
+            "type": "song"
+        ])
+        let data = JSONValue.dictionary(json["data"])
+        let lists = JSONValue.array(data["lists"]).isEmpty ? JSONValue.array(json["data"]) : JSONValue.array(data["lists"])
+        let songs = lists.compactMap(Song.parse)
+        return songs.first { $0.hash.caseInsensitiveCompare(song.hash) == .orderedSame } ?? songs.first
+    }
+
+    private static func lookupArtist(named name: String) async throws -> SearchArtist? {
+        let json = try await APIClient.shared.get("/search", query: [
+            "keywords": name,
+            "page": "1",
+            "pagesize": "5",
+            "type": "author"
+        ])
+        let data = JSONValue.dictionary(json["data"])
+        let lists = JSONValue.array(data["lists"]).isEmpty ? JSONValue.array(json["data"]) : JSONValue.array(data["lists"])
+        let artists = lists.compactMap(SearchArtist.parse)
+        return artists.first { $0.name == name } ?? artists.first
+    }
+
     static func hotKeywords() async -> [String] {
         guard let json = try? await APIClient.shared.get("/search/hot") else { return [] }
         var keywords: [String] = []

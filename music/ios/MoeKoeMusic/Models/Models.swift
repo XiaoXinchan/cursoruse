@@ -9,11 +9,12 @@ struct Song: Identifiable, Codable, Hashable {
     var durationMs: Int
     var albumId: String = ""
     var albumAudioId: String = ""
+    var artistId: String = ""
 
     var id: String { hash }
 
     enum CodingKeys: String, CodingKey {
-        case hash, name, artist, album, coverURL, durationMs, albumId, albumAudioId
+        case hash, name, artist, album, coverURL, durationMs, albumId, albumAudioId, artistId
     }
 
     init(
@@ -24,7 +25,8 @@ struct Song: Identifiable, Codable, Hashable {
         coverURL: String,
         durationMs: Int,
         albumId: String = "",
-        albumAudioId: String = ""
+        albumAudioId: String = "",
+        artistId: String = ""
     ) {
         self.hash = hash
         self.name = name
@@ -34,6 +36,7 @@ struct Song: Identifiable, Codable, Hashable {
         self.durationMs = durationMs
         self.albumId = albumId
         self.albumAudioId = albumAudioId
+        self.artistId = artistId
     }
 
     init(from decoder: Decoder) throws {
@@ -46,6 +49,7 @@ struct Song: Identifiable, Codable, Hashable {
         durationMs = try container.decode(Int.self, forKey: .durationMs)
         albumId = try container.decodeIfPresent(String.self, forKey: .albumId) ?? ""
         albumAudioId = try container.decodeIfPresent(String.self, forKey: .albumAudioId) ?? ""
+        artistId = try container.decodeIfPresent(String.self, forKey: .artistId) ?? ""
     }
 
     var durationText: String {
@@ -54,7 +58,7 @@ struct Song: Identifiable, Codable, Hashable {
     }
 
     static func parse(_ raw: Any) -> Song? {
-        let dict = JSONValue.dictionary(raw)
+        let dict = flattened(JSONValue.dictionary(raw))
         let hash = JSONValue.firstString(dict, keys: ["hash", "FileHash", "audio_hash", "Hash"])
         guard !hash.isEmpty else { return nil }
 
@@ -79,7 +83,7 @@ struct Song: Identifiable, Codable, Hashable {
             let albumInfo = JSONValue.dictionary(dict["album_info"])
             cover = JSONValue.firstString(albumInfo, keys: ["sizable_cover", "cover"])
         }
-        let duration = JSONValue.int(dict["time_length"] ?? dict["timelen"] ?? dict["duration"] ?? dict["Duration"] ?? dict["timeLength"])
+        let duration = JSONValue.int(dict["time_length"] ?? dict["timelength"] ?? dict["timelen"] ?? dict["duration"] ?? dict["Duration"] ?? dict["timeLength"])
         let durationMs = duration > 0 && duration < 10000 ? duration * 1000 : duration
         let albumInfo = JSONValue.dictionary(dict["album_info"])
         let albumId = JSONValue.firstString(dict, keys: ["album_id", "AlbumID", "albumid", "albumId"])
@@ -93,8 +97,45 @@ struct Song: Identifiable, Codable, Hashable {
             coverURL: CoverURL.make(cover),
             durationMs: durationMs,
             albumId: albumId.isEmpty ? JSONValue.firstString(albumInfo, keys: ["album_id", "id"]) : albumId,
-            albumAudioId: albumAudioId
+            albumAudioId: albumAudioId,
+            artistId: artistIDs(from: dict)
         )
+    }
+
+    private static func flattened(_ dict: [String: Any]) -> [String: Any] {
+        var result = dict
+        for key in ["base", "audio_info", "album_info"] {
+            let nested = JSONValue.dictionary(dict[key])
+            for (nestedKey, value) in nested {
+                let existing = JSONValue.string(result[nestedKey])
+                if result[nestedKey] == nil || existing.isEmpty {
+                    result[nestedKey] = value
+                }
+            }
+        }
+        return result
+    }
+
+    private static func artistIDs(from dict: [String: Any]) -> String {
+        var ids: [String] = []
+        let groups = [dict["Singers"], dict["singers"], dict["singerinfo"], dict["authors"], dict["author"]]
+        for group in groups {
+            for item in JSONValue.array(group) {
+                let id = JSONValue.firstString(JSONValue.dictionary(item), keys: ["id", "author_id", "AuthorId", "singerid"])
+                if !id.isEmpty, id != "0", !ids.contains(id) { ids.append(id) }
+            }
+        }
+        if ids.isEmpty {
+            for item in JSONValue.array(dict["SingerId"] ?? dict["singerid"]) {
+                let id = JSONValue.string(item)
+                if !id.isEmpty, id != "0", !ids.contains(id) { ids.append(id) }
+            }
+        }
+        if ids.isEmpty {
+            let single = JSONValue.firstString(dict, keys: ["SingerId", "author_id", "AuthorId", "singerid", "singer_id"])
+            if !single.isEmpty, single != "0" { ids.append(single) }
+        }
+        return ids.joined(separator: ",")
     }
 }
 

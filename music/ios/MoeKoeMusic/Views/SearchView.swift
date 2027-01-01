@@ -524,7 +524,7 @@ struct AlbumDetailView: View {
             let json = try await APIClient.shared.get("/album/songs", query: [
                 "id": album.id,
                 "page": "1",
-                "pagesize": "100"
+                "pagesize": "50"
             ])
             let data = JSONValue.dictionary(json["data"])
             songs = JSONValue.array(data["songs"]).compactMap(Song.parse)
